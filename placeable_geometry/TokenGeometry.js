@@ -396,7 +396,7 @@ export class TokenSubGeometry extends mix(PlaceableGeometry).with(TokenDocumentC
     }
   }
 
-  get useSimpleHexagon() { return this.placeableDocument.w <= 1 && this.placeableDocument.width === this.placeableDocument.height; }
+  get useSimpleHexagon() { return this.placeableDocument.width <= 1 && this.placeableDocument.width === this.placeableDocument.height; }
 
   get shape() { return this.shapes[0]; } // Tokens currently always only using a single shape.
 
@@ -414,7 +414,7 @@ export class TokenSubGeometry extends mix(PlaceableGeometry).with(TokenDocumentC
     const primitiveCl = this.constructor.primitiveClassForToken(tokenD)
     let shape;
     if ( type === TYPES.HEXAGONAL && !this.useSimpleHexagon ) {
-      const res = getHexagonalShape(tokenD.w, tokenD.h, tokenD.shape, canvas.scene.grid.columns ?? false);
+      const res = getHexagonalShape(tokenD.width, tokenD.height, tokenD.shape, canvas.scene.grid.columns ?? false);
       if ( res ) {
         const poly2d = new PIXI.Polygon(res.points);
         const elevs = this.elevationZ;
