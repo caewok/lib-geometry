@@ -415,14 +415,17 @@ export class TokenSubGeometry extends mix(PlaceableGeometry).with(TokenDocumentC
     let shape;
     if ( type === TYPES.HEXAGONAL && !this.useSimpleHexagon ) {
       const res = getHexagonalShape(tokenD.w, tokenD.h, tokenD.shape, canvas.scene.grid.columns ?? false);
-      const poly2d = new PIXI.Polygon(res.points);
-      const elevs = this.elevationZ;
-      shape = ExtrudedPolygonPrimitive.fromPolygon(this.placeableId, poly2d, {
-        ...elevs,
-        dims: this.constructor.tokenDimensions(this.placeableDocument),
-        center: this.constructor.tokenCenter(this.placeableDocument),
-      });
-    } else shape = new primitiveCl(this.placeableId);
+      if ( res ) {
+        const poly2d = new PIXI.Polygon(res.points);
+        const elevs = this.elevationZ;
+        shape = ExtrudedPolygonPrimitive.fromPolygon(this.placeableId, poly2d, {
+          ...elevs,
+          dims: this.constructor.tokenDimensions(this.placeableDocument),
+          center: this.constructor.tokenCenter(this.placeableDocument),
+        });
+      }
+    }
+    shape ??= new primitiveCl(this.placeableId);
     this.shapes.push(shape);
   }
 
