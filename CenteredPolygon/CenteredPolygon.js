@@ -1,50 +1,18 @@
 /* globals
-PIXI
 */
 "use strict";
 
-import "./CenteredPolygonBase.js";
 import { CenteredPolygonBase } from "./CenteredPolygonBase.js";
 
 /* Testing
-api = game.modules.get('tokenvisibility').api;
-drawing = api.drawing
+CenteredPolygon = CONFIG.GeometryLib.lib.CenteredPolygon.CenteredPolygon
+Draw = CONFIG.GeometryLib.lib.Draw;
 
-function rotatePoint(point, angle) {
-  return {
-    x: (point.x * Math.cos(angle)) - (point.y * Math.sin(angle)),
-    y: (point.y * Math.cos(angle)) + (point.x * Math.sin(angle))
-  };
-}
+drawing = canvas.drawings.placeables[0]
+poly = CenteredPolygon.fromDrawing(drawing)
+Draw.shape(poly, { color: Draw.COLORS.red })
 
-function translatePoint(point, dx, dy) {
-  return {
-    x: point.x + dx,
-    y: point.y + dy
-  };
-}
-
-[d] = canvas.drawings.placeables
-points = d.document.shape.points;
-halfWidth = d.document.shape.width * 0.5
-halfHeight = d.document.shape.height * 0.5
-
-x = d.document.x + halfWidth
-y = d.document.y + halfHeight)
-
-// Recenter around 0, 0
-pts = [];
-for (i = 0; i < points.length; i += 2 ) {
-  pts.push(points[i] - halfWidth, points[i + 1] - halfHeight)
-}
-
-rotation = d.document.rotation
-
-poly = new CenteredPolygon({x, y}, pts, { rotation })
-
-
-poly = CenteredPolygon.fromDrawing(d)
-drawing.drawShape(poly)
+poly2 = new CenteredPolygon(...poly.points)
 
 pts = [...poly.iteratePoints()]
 pts.forEach(pt => api.drawing.drawPoint(pt))
@@ -56,6 +24,8 @@ drawing.drawShape(bounds)
 /**
  * Follows the approach of polygon Drawing and RegularPolygon class.
  * Holds a set of points that can be rotated.
+ *
+ * new CenteredPolygon(...points) takes Cartesian points, like PIXI.Polygon.
  */
 export class CenteredPolygon extends CenteredPolygonBase {
 
@@ -66,38 +36,34 @@ export class CenteredPolygon extends CenteredPolygonBase {
   static TYPE_HIERARCHY = [this.TYPE, ...super.TYPE_HIERARCHY ];
 
   /**
-   * @param {Point} origin    Center point of the polygon.
-   * @param {number[]} pts  Points of the polygon, where 0,0 is the center
-   * @param {object} options Options that affect the polygon shape
-   * @param {number} options.rotation  Rotation, in degrees, from a starting point due east
+   * Construct a polygon from an origin and points relative to that origin.
+   * The origin is used as given (it is the center of rotation), even if it is not the centroid.
+   * @param {Point} origin              Center point of the polygon
+   * @param {number[]|Point[]} points   Unrotated points, where 0,0 is the origin
+   * @param {object} [options]
+   * @param {number} [options.rotation=0]   Rotation, in degrees, from a starting point due east
+   * @returns {CenteredPolygon}
    */
-  constructor(origin, pts, { rotation = 0} = {}) {
-    super(origin, { rotation });
-
-    // Construct an array of points
-    const ln = pts.length;
-    const nFP = ln * 0.5;
-    this._fixedPoints = Array(nFP);
-    for (let i = 0; i < nFP; i += 1) {
-      const j = i * 2;
-      this._fixedPoints[i] = PIXI.Point.tmp.set(pts[j], pts[j + 1]);
-    }
-
-    // Close the polygon
-    const lastY = pts[ln - 1];
-    const lastX = pts[ln - 2];
-    if ( pts[0] !== lastX || pts[1] !== lastY ) this._fixedPoints.push(PIXI.Point.tmp.set(lastX, lastY));
+  static fromCenteredPoints(origin, points, { rotation = 0 } = {}) {
+    const out = new this();
+    out.origin = origin;
+    out.rotation = rotation;
+    out.points = points;
+    return out;
   }
 
   /**
    * Construct a centered polygon from a PIXI polygon.
    * Assumes the polygon points have not yet been rotated.
+   * @param {PIXI.Polygon} poly
+   * @param {object} [options]
+   * @param {number} [options.rotation=0]   Rotation, in degrees, about the centroid
+   * @returns {CenteredPolygon}
    */
-  static fromPIXIPolygon(poly) {
-    // Recenter the polygon to center at 0, 0.
-    const polyCenter = poly.center;
-    poly = poly.translate(-polyCenter.x, -polyCenter.y);
-    return new this(polyCenter, poly.points);
+  static fromPIXIPolygon(poly, { rotation = 0 } = {}) {
+    const out = new this(poly.points);
+    out.rotation = rotation;
+    return out;
   }
 
   /**
@@ -111,20 +77,17 @@ export class CenteredPolygon extends CenteredPolygonBase {
     const halfWidth = width * 0.5;
     const halfHeight = height * 0.5;
 
-    const centeredX = x + halfWidth;
-    const centeredY = y + halfHeight;
-
     // Recenter around 0, 0
     const ln = points.length;
     const pts = Array(ln);
-    for (let i = 0; i < points.length; i += 2 ) {
+    for ( let i = 0; i < ln; i += 2 ) {
       pts[i] = points[i] - halfWidth;
       pts[i + 1] = points[i + 1] - halfHeight;
     }
 
-    const out = new this({ x: centeredX, y: centeredY }, pts, { rotation });
+    const origin = { x: x + halfWidth, y: y + halfHeight };
+    const out = this.fromCenteredPoints(origin, pts, { rotation });
     out._drawing = drawing; // For debugging
     return out;
-
   }
 }

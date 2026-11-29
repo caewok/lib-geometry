@@ -9,27 +9,8 @@ import { CenteredPolygonBase } from "./CenteredPolygonBase.js";
 api = game.modules.get('tokenvisibility').api;
 drawing = api.drawing
 
-function rotatePoint(point, angle) {
-  return {
-    x: (point.x * Math.cos(angle)) - (point.y * Math.sin(angle)),
-    y: (point.y * Math.cos(angle)) + (point.x * Math.sin(angle))
-  };
-}
-
-function translatePoint(point, dx, dy) {
-  return {
-    x: point.x + dx,
-    y: point.y + dy
-  };
-}
-
 [d] = canvas.drawings.placeables
-leftCorner = { x: d.document.x, y: d.document.y }
-width = d.document.shape.width
-height = d.document.shape.height
-rotation = d.document.rotation
-
-rect = new Rectangle(undefined, width, height, { rotation, leftCorner })
+rect = CenteredRectangle.fromDrawing(d)
 pts = [...rect.iteratePoints()]
 pts.forEach(pt => api.drawing.drawPoint(pt))
 
@@ -40,6 +21,9 @@ drawing.drawShape(bounds)
 /**
  * Comparable to RegularPolygon and PIXI.Rectangle class, where
  * the Platonic shape is stored at the origin 0, 0 and translated.
+ *
+ * new CenteredRectangle(...points) takes the four corners, in perimeter order, like PIXI.Polygon.
+ * The first edge defines the width and rotation.
  */
 export class CenteredRectangle extends CenteredPolygonBase {
 
@@ -47,59 +31,98 @@ export class CenteredRectangle extends CenteredPolygonBase {
   static TYPE = "CenteredRectangle";
 
   /** @type {string[]} */
-  static TYPE_HIERARCHY = [this.TYPE];
+  static TYPE_HIERARCHY = [this.TYPE, ...super.TYPE_HIERARCHY];
+
+  /** @type {number} */
+  #width = 0;
+
+  /** @type {number} */
+  #height = 0;
 
   /**
-   * @param {Point} origin   Center point of the rectangle. Can be left undefined if leftCorner is provided.
-   * @param {number} width   Length of the sides in the X direction
-   * @param {height} height  Length of the sides in the Y direction
-   * @param {object} [options]
-   * @param {number} [rotation]    Rotation in degrees
-   * @param {Point}  [leftCorner]  Alternative specification of rectangle location.
+   * @param {...(number|Point)|number[]|Point[]} points   Four corners, optionally followed by
+   *   a repeat of the first. With no points, creates an empty rectangle at 0, 0.
+   * @throws {Error} If the points do not form a rectangle
    */
-  constructor(origin, width, height, { rotation = 0, leftCorner } = {}) {
-    if ( !origin && !leftCorner ) {
-      console.warn("Rectangle should have either origin or leftCorner defined.");
-      origin = PIXI.Point(0, 0);
+  constructor(...points) {
+    super(...points);
+
+    // verifyRectangle will set the width, height, origin, and rotation.
+    if ( !this.#verifyRectangle ) throw new Error(`${this.constructor.name} points do not form a rectangle.`);
+  }
+
+  /**
+   * Verify that the points provided create a valid rectangle.
+   * @returns {boolean} True if valid. If true, it will have calculated width and height.
+   */
+  #verifyRectangle() {
+    // Drop a repeated closing point.
+    const corners = [...this.iteratePoints()];
+
+    try {
+      if ( corners.length === 5 && corners[0].almostEqual(corners[4]) ) {
+        const tmp = corners.pop();
+        tmp.release();
+        this._points.pop();
+        this._points.pop();
+      }
+      if ( corners.length !== 4 ) {
+        console.error(`${this.constructor.name}|Requires 4 corners; received ${corners.length}.`);
+        return false;
+      }
+
+      // A rectangle is a parallelogram (diagonals share a midpoint).
+      const [a, b, c, d] = corners;
+      using midAC = PIXI.Point.midPoint(a, c);
+      using midBD = PIXI.Point.midPoint(b, d);
+      if ( !midAC.almostEqual(midBD ) ) {
+        console.error(`${this.constructor.name}|Points do not share a midpoint.`);
+        return false;
+      }
+      this.origin = midAC; // Origin will copy this.
+
+      // Requires a right angle.
+      using e1 = b.subtract(a);
+      using e2 = c.subtract(b);
+      this.#width = e1.magnitude();
+      this.#height = e2.magnitude();
+      if ( Math.abs(e1.dot(e2)) > (1e-06 * Math.max(1, this.#width * this.#height)) ) {
+        console.error(`${this.constructor.name}|Points do not form a right angle.`);
+        return false;
+      }
+
+      // Calculate the rotation, since we have all the preliminary calculations.
+      this.radians = this.#width ? Math.atan2(e1.y, e1.x) : (Math.atan2(e2.y, e2.x) - Math.PI_1_2); // -90º
+
+    } finally {
+      corners.forEach(pt => pt.release());
     }
 
-    origin ??= PIXI.Point.tmp.set(leftCorner.x + (width * 0.5), leftCorner.y + (height * 0.5));
-
-    // Could use Square if already imported:
-    // if ( width === height ) return new Square(origin, undefined, { rotation, width });
-
-    super(origin, { rotation });
-
-    this.width = width;
-    this.height = height;
-    this.radius = Math.hypot(width, height) / 2;
+    return true;
   }
 
-  /**
-   * Construct a rectangle that follows a rectangular Drawing.
-   * @param {Drawing} drawing
-   * @returns {Rectangle}
-   */
-  static fromDrawing(drawing) {
-    const { x, y, rotation, shape } = drawing.document;
-    const { width, height } = shape;
-    const leftCorner = {x, y};
+  // ----- NOTE: Getters/setters ----- //
 
-    const out = new this(undefined, width, height, { rotation, leftCorner });
-    out._drawing = drawing; // For debugging
-    return out;
+  /** @type {number} */
+  get width() { return this.#width; }
+
+  set width(value) {
+    this.#width = value;
+    this._fixedPoints = undefined;
+    this._clearCache();
   }
 
-  /**
-   * Construct a rectangle from a PIXI.Rectangle
-   * @param {PIXI.Rectangle} rect
-   * @returns {CenteredRectangle}
-   */
-  static fromPIXIRectangle(rect) {
-    const { x, y, width, height } = rect;
+  /** @type {number} */
+  get height() { return this.#height; }
 
-    return new this(undefined, width, height, { leftCorner: { x, y }});
+  set height(value) {
+    this.#height = value;
+    this._fixedPoints = undefined;
+    this._clearCache();
   }
+
+  /** @type {number} */
+  get radius() { return Math.hypot(this.width, this.height) / 2; }
 
   /**
    * Calculate area of the rectangle.
@@ -107,79 +130,119 @@ export class CenteredRectangle extends CenteredPolygonBase {
    */
   get area() { return this.width * this.height; }
 
+
+  // ----- NOTE: Static factory methods ----- //
+
   /**
-   * Generate the points of the square using the provided configuration.
+   * Construct a rectangle from its center and dimensions.
+   * @param {Point} origin    Center point of the rectangle
+   * @param {number} width    Length of the sides in the X direction, before rotation
+   * @param {number} height   Length of the sides in the Y direction, before rotation
+   * @param {object} [options]
+   * @param {number} [options.rotation=0]   Rotation in degrees
+   * @returns {CenteredRectangle}
+   */
+  static fromDimensions(origin, width, height, { rotation = 0 } = {}) {
+    const out = new this();
+    out.origin.copyFrom(origin);
+    out.width = width;
+    out.height = height;
+    out.rotation = rotation;
+    return out;
+  }
+
+  /**
+   * Construct a rectangle from its unrotated top-left corner and dimensions.
+   * Rotation is about the center, as with a Drawing.
+   * @param {Point} leftCorner
+   * @param {number} width
+   * @param {number} height
+   * @param {object} [options]
+   * @param {number} [options.rotation=0]   Rotation in degrees
+   * @returns {CenteredRectangle}
+   */
+  static fromLeftCorner(leftCorner, width, height, { rotation = 0 } = {}) {
+    const origin = { x: leftCorner.x + (width * 0.5), y: leftCorner.y + (height * 0.5) };
+    return this.fromDimensions(origin, width, height, { rotation });
+  }
+
+  /**
+   * Construct a rectangle that follows a rectangular Drawing.
+   * @param {Drawing} drawing
+   * @returns {CenteredRectangle}
+   */
+  static fromDrawing(drawing) {
+    const { x, y, rotation, shape } = drawing.document;
+    const { width, height } = shape;
+    const out = this.fromLeftCorner({ x, y }, width, height, { rotation });
+    out._drawing = drawing; // For debugging
+    return out;
+  }
+
+  /**
+   * Construct a rectangle from a PIXI.Rectangle
+   * @param {PIXI.Rectangle} rect
+   * @param {object} [options]
+   * @param {number} [options.rotation=0]   Rotation in degrees, about the center
+   * @returns {CenteredRectangle}
+   */
+  static fromPIXIRectangle(rect, { rotation = 0 } = {}) {
+    const { x, y, width, height } = rect;
+    return this.fromLeftCorner({ x, y }, width, height, { rotation });
+  }
+
+  /**
+   * @param {Point} a
+   * @param {Point} b
+   * @returns {boolean}
+   */
+  static _almostSamePoint(a, b) {
+    return Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
+  }
+
+
+  // ----- NOTE: Methods ----- //
+
+  /**
+   * @param {CenteredRectangle} other
+   */
+  _copyFrom(other) {
+    super._copyFrom(other);
+    this.width = other.width;
+    this.height = other.height;
+  }
+
+  /**
+   * Generate the points of the rectangle using the provided configuration.
    * Simpler and more mathematically precise than the default polygon version.
-   * @return {Points[]}
+   * @returns {PIXI.Point[]}
    */
   _generateFixedPoints() {
-    // Shape before rotation is []
-    const { width, height } = this;
-    const w1_2 = width * 0.5;
-    const h1_2 = height * 0.5;
+    const w1_2 = this.width * 0.5;
+    const h1_2 = this.height * 0.5;
 
     return [
-      PIXI.Point.tmp.set(-w1_2, -h1_2),
-      PIXI.Point.tmp.set(w1_2, -h1_2),
-      PIXI.Point.tmp.set(w1_2, h1_2),
-      PIXI.Point.tmp.set(-w1_2, h1_2)
+      new PIXI.Point(-w1_2, -h1_2),
+      new PIXI.Point(w1_2, -h1_2),
+      new PIXI.Point(w1_2, h1_2),
+      new PIXI.Point(-w1_2, h1_2)
     ];
   }
 
   /**
    * Generate the points that represent this shape as a polygon in Cartesian space.
-   * @return {Points[]}
+   * Axis-aligned cases are handled exactly; the starting corner is always the top-left.
+   * @returns {number[]}
    */
   _generatePoints() {
-    const { origin, width, height, rotation, fixedPoints: fp } = this;
-    const { x, y } = origin;
-    const w1_2 = width * 0.5;
-    const h1_2 = height * 0.5;
-
-    switch ( rotation ) {
-      // Oriented [], where width is in the X direction
-      case 0:
-      case 180:
-        return [
-          fp[0].x + x, fp[0].y + y,
-          fp[1].x + x, fp[1].y + y,
-          fp[2].x + x, fp[2].y + y,
-          fp[3].x + x, fp[3].y + y
-        ];
-
-      // Oriented [], where width is in the Y direction
-      case 90:
-      case 270:
-        return [
-          -h1_2 + x, -w1_2 + y,
-          h1_2 + x, -w1_2 + y,
-          h1_2 + x, w1_2 + y,
-          -h1_2 + x, w1_2 + y
-        ];
-
-      // Oriented 45º from [], where width was in the X direction
-      case 45:
-      case 225:
-        return [
-          -h1_2 + x, -w1_2 + y, // 1st 90º --> 1st point
-          fp[2].x + x, fp[2].y + y, // 3rd 0º --> 2nd point  √
-          h1_2 + x, w1_2 + y, // 3rd 90º --> 3rd point
-          fp[0].x + x, fp[0].y + y // 1st 0º --> 4th point √
-        ];
-
-      // Oriented 45º from [], where width was in the Y direction
-      case 135:
-      case 315:
-        return [
-          fp[1].x + x, fp[1].y + y, // 2nd 0º --> 1st point √
-          h1_2 + x, -w1_2 + y, // 2nd 90º --> 2nd point
-          fp[3].x + x, fp[3].y + y, // 4th 0º --> 3rd point √
-          -h1_2 + x, w1_2 + y // 4th 90º --> 4th point
-        ];
-    }
-
-    // Default alternative
-    return super._generatePoints();
+    if ( this.rotation % 90 ) return super._generatePoints();
+    const { x, y, width, height } = this.getBounds();
+    return [
+      x, y,
+      x + width, y,
+      x + width, y + height,
+      x, y + height
+    ];
   }
 
   /**
@@ -188,30 +251,13 @@ export class CenteredRectangle extends CenteredPolygonBase {
    */
   getBounds() {
     // If an edge is on the bounding box, use it as the border
-    const { origin, width, height, rotation } = this;
-    const { x, y } = origin;
-    const w1_2 = width * 0.5;
-    const h1_2 = height * 0.5;
+    const { x, y, width, height, rotation } = this;
+    if ( rotation % 90 ) return super.getBounds();
 
-    switch ( rotation ) {
-      // Oriented [], where width is in the X direction
-      case 0:
-      case 180:
-        return new PIXI.Rectangle(x - w1_2, y - h1_2, width, height);
-
-      // Oriented [], where width is in the Y direction
-      case 90:
-      case 270:
-        return new PIXI.Rectangle(x - h1_2, y - w1_2, height, width);
-
-      case 45:
-      case 135:
-      case 225:
-      case 315:
-        if ( width < height ) return new PIXI.Rectangle(x - h1_2, y - h1_2, height, height);
-        else return new PIXI.Rectangle(x - w1_2, y - w1_2, width, width);
-    }
-
-    return super.getBounds();
+    // At 90º and 270º, the width runs in the Y direction.
+    const swap = Boolean(rotation % 180);
+    const w = swap ? height : width;
+    const h = swap ? width : height;
+    return new PIXI.Rectangle(x - (w * 0.5), y - (h * 0.5), w, h);
   }
 }
