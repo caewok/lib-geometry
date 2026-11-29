@@ -47,8 +47,11 @@ export class CenteredRectangle extends CenteredPolygonBase {
   constructor(...points) {
     super(...points);
 
-    // verifyRectangle will set the width, height, origin, and rotation.
-    if ( !this.#verifyRectangle ) throw new Error(`${this.constructor.name} points do not form a rectangle.`);
+    // With no points, leave the rectangle empty, for use by the factory methods and clone.
+    // #verifyRectangle sets the width, height, origin, and rotation.
+    if ( this._points.length && !this.#verifyRectangle() ) {
+      throw new Error(`${this.constructor.name} points do not form a rectangle.`);
+    }
   }
 
   /**
@@ -79,8 +82,6 @@ export class CenteredRectangle extends CenteredPolygonBase {
         console.error(`${this.constructor.name}|Points do not share a midpoint.`);
         return false;
       }
-      this.origin = midAC; // Origin will copy this.
-
       // Requires a right angle.
       using e1 = b.subtract(a);
       using e2 = c.subtract(b);
@@ -92,7 +93,9 @@ export class CenteredRectangle extends CenteredPolygonBase {
       }
 
       // Calculate the rotation, since we have all the preliminary calculations.
-      this.radians = this.#width ? Math.atan2(e1.y, e1.x) : (Math.atan2(e2.y, e2.x) - Math.PI_1_2); // -90º
+      // The points are already rotated, so record the pose without moving them.
+      const radians = this.#width ? Math.atan2(e1.y, e1.x) : (Math.atan2(e2.y, e2.x) - Math.PI_1_2); // -90º
+      this._setPose(midAC, radians);
 
     } finally {
       corners.forEach(pt => pt.release());
@@ -103,22 +106,56 @@ export class CenteredRectangle extends CenteredPolygonBase {
 
   // ----- NOTE: Getters/setters ----- //
 
+  /** @type {PIXI.Point} Center of the rectangle */
+  get origin() { return super.origin; }
+
+  /** Setting the origin moves the rectangle, which is always centered on it. */
+  set origin(value) { this._moveTo(value); }
+
+  /** @type {number[]} */
+  get points() { return super.points; }
+
+  /**
+   * @throws {Error} If the new points do not form a rectangle
+   */
+  set points(value) {
+    if ( !(#width in this) ) { // Called by the PIXI.Polygon constructor.
+      super.points = value;
+      return;
+    }
+    const rect = new this.constructor(value); // Validate before changing anything.
+    super.points = value;
+    if ( this._points.length > rect._points.length ) this._points.length = rect._points.length;
+    this.#width = rect.width;
+    this.#height = rect.height;
+    this._setPose(rect.origin, rect.radians);
+  }
+
   /** @type {number} */
   get width() { return this.#width; }
 
   set width(value) {
-    this.#width = value;
-    this._fixedPoints = undefined;
-    this._clearCache();
+    this.#resize(value, this.#height);
   }
 
   /** @type {number} */
   get height() { return this.#height; }
 
   set height(value) {
-    this.#height = value;
-    this._fixedPoints = undefined;
-    this._clearCache();
+    this.#resize(this.#width, value);
+  }
+
+  /**
+   * Change the dimensions, keeping the origin and rotation.
+   * @param {number} width
+   * @param {number} height
+   */
+  #resize(width, height) {
+    const origin = this.origin; // Determine the origin before discarding the points.
+    this.#width = width;
+    this.#height = height;
+    this._setPose(origin, this.radians); // Discards the fixed points.
+    this._points.length = 0;
   }
 
   /** @type {number} */
@@ -191,58 +228,35 @@ export class CenteredRectangle extends CenteredPolygonBase {
     return this.fromLeftCorner({ x, y }, width, height, { rotation });
   }
 
-  /**
-   * @param {Point} a
-   * @param {Point} b
-   * @returns {boolean}
-   */
-  static _almostSamePoint(a, b) {
-    return Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
-  }
-
-
   // ----- NOTE: Methods ----- //
 
   /**
    * @param {CenteredRectangle} other
+   * @returns {this}
    */
   _copyFrom(other) {
     super._copyFrom(other);
-    this.width = other.width;
-    this.height = other.height;
+    this.#width = other.width;
+    this.#height = other.height;
+    return this;
   }
 
   /**
-   * Generate the points of the rectangle using the provided configuration.
-   * Simpler and more mathematically precise than the default polygon version.
-   * @returns {PIXI.Point[]}
+   * Derive the fixed points from the Cartesian points if present, preserving their order.
+   * Otherwise, generate them from the width and height.
    */
   _generateFixedPoints() {
+    if ( this._points.length ) return super._generateFixedPoints();
+    if ( !this.width && !this.height ) return;
+
     const w1_2 = this.width * 0.5;
     const h1_2 = this.height * 0.5;
-
-    return [
-      new PIXI.Point(-w1_2, -h1_2),
-      new PIXI.Point(w1_2, -h1_2),
-      new PIXI.Point(w1_2, h1_2),
-      new PIXI.Point(-w1_2, h1_2)
-    ];
-  }
-
-  /**
-   * Generate the points that represent this shape as a polygon in Cartesian space.
-   * Axis-aligned cases are handled exactly; the starting corner is always the top-left.
-   * @returns {number[]}
-   */
-  _generatePoints() {
-    if ( this.rotation % 90 ) return super._generatePoints();
-    const { x, y, width, height } = this.getBounds();
-    return [
-      x, y,
-      x + width, y,
-      x + width, y + height,
-      x, y + height
-    ];
+    this._setFixedPoints([
+      -w1_2, -h1_2,
+      w1_2, -h1_2,
+      w1_2, h1_2,
+      -w1_2, h1_2
+    ]);
   }
 
   /**
@@ -251,7 +265,8 @@ export class CenteredRectangle extends CenteredPolygonBase {
    */
   getBounds() {
     // If an edge is on the bounding box, use it as the border
-    const { x, y, width, height, rotation } = this;
+    const { width, height, rotation } = this;
+    const { x, y } = this.origin;
     if ( rotation % 90 ) return super.getBounds();
 
     // At 90º and 270º, the width runs in the Y direction.

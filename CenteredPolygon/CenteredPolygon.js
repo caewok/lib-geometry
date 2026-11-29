@@ -48,7 +48,7 @@ export class CenteredPolygon extends CenteredPolygonBase {
     const out = new this();
     out.origin = origin;
     out.rotation = rotation;
-    out.points = points;
+    out._setFixedPoints(points);
     return out;
   }
 

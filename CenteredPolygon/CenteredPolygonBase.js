@@ -14,6 +14,15 @@ const tmpPt = new PIXI.Point();
  * The constructor accepts the same arguments as PIXI.Polygon: Cartesian points of the
  * unrotated shape. The origin is set to the centroid of those points, and the fixed points
  * are stored relative to that origin. Use static factory methods for other inputs.
+ *
+ * Constructor:
+ * new CenteredPolygonBase(...points) takes the same forms as PIXI.Polygon:
+ *   (x0, y0, x1, y1, ...), ([x0, y0, ...]), (pt0, pt1, ...), or ([pt0, pt1, ...])
+ *
+ * The shape is held as Cartesian points (_points), fixed points relative to the unrotated
+ * origin (_fixedPoints), or both. Whichever is missing is derived from the other.
+ * After editing the points array in place, reassign it (poly.points = poly.points).
+ * Likewise, set the origin rather than changing origin.x or origin.y.
  */
 export class CenteredPolygonBase extends PIXI.Polygon {
 
@@ -23,30 +32,23 @@ export class CenteredPolygonBase extends PIXI.Polygon {
   /** @type {string[]} */
   static TYPE_HIERARCHY = [this.TYPE];
 
-  /** @type {PIXI.Point[]} */
-  _fixedPoints = [];
-
-  /** @type {number[]} */
-  _points = [];
-
-  /**
-   * Constructor:
-   * @param {...(number|Point)|number[]|Point[]} points   Same forms as PIXI.Polygon:
-   *   (x0, y0, x1, y1, ...), ([x0, y0, ...]), (pt0, pt1, ...), or ([pt0, pt1, ...])
-   */
+  // _points and _fixedPoints are created by the points setter, which the PIXI.Polygon
+  // constructor calls. Do not declare them as class fields; that would erase them after super().
 
   // ----- NOTE: Getters/setters ----- //
 
-  /** @type {PIXI.Point|undefined} */
-  #origin;
+  /** @type {PIXI.Point} */
+  #origin = new PIXI.Point();
 
   /** @type {boolean} */
   #originSet = false;
 
-  /** @type {PIXI.Point} */
+  /**
+   * Center of rotation. Defaults to the centroid of the Cartesian points.
+   * @type {PIXI.Point}
+   */
   get origin() {
-    // With the points array set, can calculate the center and the fixed points.
-    if ( !this.#originSet ) {
+    if ( !this.#originSet && this._points.length ) {
       this.#origin.copyFrom(this.center);
       this.#originSet = true;
     }
@@ -58,8 +60,9 @@ export class CenteredPolygonBase extends PIXI.Polygon {
    * point for the cartesian points.
    */
   set origin(value) {
-    if ( this.#origin.almostEqual(value) ) return;
-    modifyPointsArray(this._fixedPoints, 0);
+    if ( this.#originSet && this.#origin.almostEqual(value) ) return;
+    const hasPoints = this.points.length; // Ensure the Cartesian points exist.
+    if ( hasPoints ) modifyPointsArray(this._fixedPoints, 0);
     this.#origin.copyFrom(value);
     this.#originSet = true;
   }
@@ -67,68 +70,74 @@ export class CenteredPolygonBase extends PIXI.Polygon {
   /** @type {number} */
   #rotation = 0;
 
-  /** @type {number} */
+  /** @type {number} Rotation in degrees */
   get rotation() { return this.#rotation; }
 
   set rotation(value) {
-    this.#rotation = Math.normalizeDegrees(value);
-    this.#radians = Math.toRadians(this.#rotation);
-    this._clearCache();
+    const degrees = Math.normalizeDegrees(value);
+    this.#changeRotation(degrees, Math.toRadians(degrees));
   }
 
   /** @type {number} */
   #radians = 0;
 
-  /** @type {number} */
+  /** @type {number} Rotation in radians */
   get radians() { return this.#radians; }
 
   set radians(value) {
-    this.#radians = Math.normalizeRadians(value);
-    this.#rotation = Math.normalizeDegrees(Math.toDegrees(value));
+    const radians = Math.normalizeRadians(value);
+    this.#changeRotation(Math.normalizeDegrees(Math.toDegrees(radians)), radians);
+  }
+
+  /**
+   * Rotate the shape about its origin.
+   * @param {number} degrees
+   * @param {number} radians
+   */
+  #changeRotation(degrees, radians) {
+    this.fixedPoints; // Derive using the old rotation before it changes.
+    this.#rotation = degrees;
+    this.#radians = radians;
     this._clearCache();
   }
 
-  /** @type {number[]} Flattened points, to match PIXI.Polygon.points */
+  /** @type {number[]} Flattened Cartesian points, to match PIXI.Polygon.points */
   get points() {
-    // If there are fixed points, these control.
-    const n = this._fixedPoints.length * 2;
-    if ( n !== this._points.length ) this.#generateCartesianPoints();
+    if ( !this._points.length && this.fixedPoints.length ) this.#generateCartesianPoints();
     return this._points;
   }
 
   /**
-   * Called from the PIXI.Polygon constructor.
+   * Replace the Cartesian points. The origin is recalculated from them; rotation is retained.
+   * Called from the PIXI.Polygon constructor, before any class fields exist.
    * @param {number[]|PIXI.Point[]} value
-   * @type {PIXI.Point[]}
    */
   set points(value) {
-    if ( !value.length ) {
-      this._points.length = 0;
-      this._fixedPoints.length = 0;
-      return;
-    }
-
-    if ( Number.isNumeric(value[0]) ) this._points = value;
-    else if ( value[0].is && value[0].is(PIXI.Point.TYPE) ) this._points = PIXI.Point.flatMapPoints(value);
+    let points;
+    if ( !value.length || Number.isNumeric(value[0]) ) points = value.slice(); // Don't share the caller's array.
+    else if ( value[0].is && value[0].is(PIXI.Point.TYPE) ) points = PIXI.Point.flatMapPoints(value, pt => pt);
     else {
       console.error("CenteredPolygonBase|Points must be array of either numbers or PIXI.Points.");
       return;
     }
+    this._points = points;
+    this._fixedPoints ??= [];
+    modifyPointsArray(this._fixedPoints, 0);
+    this._isPositive = undefined;
+    if ( #originSet in this ) this.#originSet = false; // False only while super() is running.
   }
 
+  /** @type {PIXI.Point[]} Unrotated points, relative to the origin */
   get fixedPoints() {
-    if ( this._fixedPoints.length === this._points.length ) return this._fixedPoints;
-
-    // If there are fixed points, these control. If no fixed points, generate from points.
     if ( !this._fixedPoints.length ) this._generateFixedPoints();
     return this._fixedPoints;
   }
 
   /**
-   * Generate fixed points from the existing flat points array.
+   * Generate fixed points from the existing flat Cartesian points array.
    */
   _generateFixedPoints() {
-    const n = Math.round(this._points.length * 0.5);
+    const n = Math.floor(this._points.length * 0.5);
     modifyPointsArray(this._fixedPoints, n);
     for ( let i = 0, j = 0; i < n; i += 1 ) {
       tmpPt.set(this._points[j++], this._points[j++]);
@@ -141,13 +150,59 @@ export class CenteredPolygonBase extends PIXI.Polygon {
    * Inverse of _generateFixedPoints
    */
   #generateCartesianPoints() {
-    const n = this._fixedPoints.length * 2;
-    this._points.length = n;
+    this.#originSet = true; // The current origin positions the fixed points.
+    const n = this._fixedPoints.length;
+    this._points.length = n * 2;
     for ( let i = 0, j = 0; i < n; i += 1 ) {
       this.toCartesianCoords(this._fixedPoints[i], tmpPt);
       this._points[j++] = tmpPt.x;
       this._points[j++] = tmpPt.y;
     }
+  }
+
+  /**
+   * Discard the Cartesian points, to be regenerated from the fixed points.
+   * Does nothing if there are no fixed points, as the shape would be lost.
+   */
+  _clearCache() {
+    if ( this._fixedPoints.length ) this._points.length = 0;
+  }
+
+  /**
+   * Replace the shape with points relative to the origin.
+   * @param {number[]|Point[]} points   Unrotated points, where 0,0 is the origin
+   */
+  _setFixedPoints(points) {
+    const flat = new PIXI.Polygon(points).points;
+    const n = Math.floor(flat.length * 0.5);
+    modifyPointsArray(this._fixedPoints, n);
+    for ( let i = 0, j = 0; i < n; i += 1 ) this._fixedPoints[i].set(flat[j++], flat[j++]);
+    this._points.length = 0;
+    this._isPositive = undefined;
+  }
+
+  /**
+   * Move the shape so that it is centered on a new origin.
+   * @param {Point} origin
+   */
+  _moveTo(origin) {
+    this.fixedPoints; // Derive using the old origin before it changes.
+    this.#origin.copyFrom(origin);
+    this.#originSet = true;
+    this._clearCache();
+  }
+
+  /**
+   * Declare the origin and rotation of the existing Cartesian points, without moving them.
+   * @param {Point} origin
+   * @param {number} radians
+   */
+  _setPose(origin, radians) {
+    this.#origin.copyFrom(origin);
+    this.#originSet = true;
+    this.#radians = Math.normalizeRadians(radians);
+    this.#rotation = Math.normalizeDegrees(Math.toDegrees(this.#radians));
+    modifyPointsArray(this._fixedPoints, 0);
   }
 
   // ----- NOTE: Methods ----- //
@@ -164,7 +219,7 @@ export class CenteredPolygonBase extends PIXI.Polygon {
    * @returns {CenteredPolygonBase}
    */
   clone() {
-    const out = super.clone();
+    const out = new this.constructor();
     return out._copyFrom(this);
   }
 
@@ -172,39 +227,98 @@ export class CenteredPolygonBase extends PIXI.Polygon {
    * Copy the properties of another shape of the same class into this one.
    * Child classes with additional properties should extend this.
    * @param {CenteredPolygonBase} other
+   * @returns {this}
    */
   _copyFrom(other) {
-    this._origin ??= new PIXI.Point();
-    other._origin ??= new PIXI.Point();
-    this._origin.copyFrom(other._origin);
-    this.rotation = other.rotation;
+    const points = other.points.slice();
+    const fixedPoints = other.fixedPoints;
+    this.#origin.copyFrom(other.origin);
+    this.#originSet = other.#originSet;
+    this.#rotation = other.#rotation;
+    this.#radians = other.#radians;
 
-    const n = other.fixedPoints.length;
+    const n = fixedPoints.length;
     modifyPointsArray(this._fixedPoints, n);
-    for ( let i = 0; i < n; i += 1 ) this._fixedPoints[i].copyFrom(other._fixedPoints[i]);
+    for ( let i = 0; i < n; i += 1 ) this._fixedPoints[i].copyFrom(fixedPoints[i]);
+    this._points = points;
 
+    this.closeStroke = other.closeStroke;
     this._isPositive = other._isPositive;
     return this;
   }
 
   /**
-   * Shift this polygon to a new position.
-   * @param {PIXI.Point} delta   Change in x and y position
-   * @returns {CenteredPolygonBase}    This polygon
+   * Shift this polygon in the x and y direction. Same signature as other polygons.
+   * @param {number} dx                 Movement in the x direction
+   * @param {number} dy                 Movement in the y direction
+   * @param {PIXI.Polygon} [out]        Polygon to receive the result; may be this polygon
+   * @returns {PIXI.Polygon}            New polygon unless out was provided
    */
-  translate(delta) {
-    this._origin ??= new PIXI.Point();
-    this._origin.add(delta, this._origin);
-    return this;
+  translate(dx, dy, out) {
+    if ( out && out.constructor !== this.constructor ) {
+      return this._editCopy(poly => poly.translate(dx, dy, poly), out);
+    }
+    const { x, y } = this.origin;
+    out ??= this.clone();
+    if ( out !== this ) out._copyFrom(this);
+    out._moveTo({ x: x + dx, y: y + dy });
+    return out;
   }
 
+  /**
+   * Scale about 0,0.
+   * @param {number} scaleX
+   * @param {number} scaleY
+   * @param {PIXI.Polygon} [out]
+   * @returns {PIXI.Polygon}
+   */
+  scale(scaleX, scaleY, out) {
+    return this._editCopy(poly => poly.scale(scaleX, scaleY, poly), out);
+  }
 
   /**
-   * Generate the points that represent this shape as a polygon in Cartesian space.
-   * @return {number[]}
+   * Scale about the center.
+   * @param {number} [scaleX=1]
+   * @param {number} [scaleY=1]
+   * @param {PIXI.Polygon} [out]
+   * @returns {PIXI.Polygon}
    */
-  _generatePoints() {
-    return PIXI.Point.flatMapPoints(this.fixedPoints, pt => this.toCartesianCoords(pt));
+  centerScale(scaleX = 1, scaleY = 1, out) {
+    return this._editCopy(poly => poly.centerScale(scaleX, scaleY, poly), out);
+  }
+
+  /**
+   * Transform by a matrix.
+   * @param {Matrix} M
+   * @param {PIXI.Polygon} [out]
+   * @returns {PIXI.Polygon}
+   */
+  transform(M, out) {
+    return this._editCopy(poly => poly.transform(M, poly), out);
+  }
+
+  /**
+   * Remove duplicate and collinear points. Modifies this polygon.
+   * @param {object} [options]    See PIXI.Polygon#clean
+   * @returns {this}
+   */
+  clean(options) {
+    return this._editCopy(poly => poly.clean(options), this);
+  }
+
+  /**
+   * Run a points operation on a plain polygon copy, then assign the result using the points setter.
+   * @param {function(PIXI.Polygon): void} operation    Modifies the polygon in place
+   * @param {PIXI.Polygon} [out]                        Defaults to a copy of this shape
+   * @returns {PIXI.Polygon}
+   */
+  _editCopy(operation, out) {
+    const poly = new PIXI.Polygon(this.points.slice());
+    operation(poly);
+    out ??= this.clone();
+    out.points = poly.points;
+    out._isPositive = undefined;
+    return out;
   }
 
   /**
@@ -238,8 +352,9 @@ export class CenteredPolygonBase extends PIXI.Polygon {
    * @returns {PIXI.Point}
    */
   fromCartesianCoords(a, outPoint) {
-    this._origin ??= new PIXI.Point();
-    outPoint = a.subtract(this._origin, outPoint);
+    outPoint ??= PIXI.Point.tmp;
+    const { x, y } = this.origin;
+    outPoint.set(a.x - x, a.y - y);
     PIXI.Point.rotate(outPoint, -this.radians, outPoint);
     return outPoint;
   }
@@ -251,9 +366,8 @@ export class CenteredPolygonBase extends PIXI.Polygon {
    * @returns {PIXI.Point}
    */
   toCartesianCoords(a, outPoint) {
-    this._origin ??= new PIXI.Point();
     outPoint = PIXI.Point.rotate(a, this.radians, outPoint);
-    outPoint.add(this._origin, outPoint);
+    outPoint.add(this.origin, outPoint);
     return outPoint;
   }
 }
@@ -275,7 +389,7 @@ function modifyPointsArray(arr, n = arr.length) {
   } else {
     // Add extra points: currLength < n.
     const numNeeded = n - currLength;
-    arr.push(PIXI.Point.createN(numNeeded));
+    arr.push(...PIXI.Point.createN(numNeeded));
   }
   return arr;
 }
