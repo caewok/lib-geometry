@@ -6,13 +6,13 @@ PIXI
 import { CenteredPolygonBase } from "./CenteredPolygonBase.js";
 
 /* Testing
-api = game.modules.get('tokenvisibility').api;
-drawing = api.drawing
+CenteredRectangle = CONFIG.GeometryLib.lib.CenteredPolygon.CenteredRectangle
+Draw = CONFIG.GeometryLib.lib.Draw
 
 [d] = canvas.drawings.placeables
 rect = CenteredRectangle.fromDrawing(d)
 pts = [...rect.iteratePoints()]
-pts.forEach(pt => api.drawing.drawPoint(pt))
+pts.forEach(pt => Draw.point(pt))
 
 bounds = rect.getBounds()
 drawing.drawShape(bounds)

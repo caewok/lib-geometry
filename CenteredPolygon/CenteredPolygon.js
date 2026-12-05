@@ -14,11 +14,11 @@ Draw.shape(poly, { color: Draw.COLORS.red })
 
 poly2 = new CenteredPolygon(...poly.points)
 
-pts = [...poly.iteratePoints()]
-pts.forEach(pt => api.drawing.drawPoint(pt))
+pts = [...poly2.iteratePoints()]
+
 
 bounds = poly.getBounds()
-drawing.drawShape(bounds)
+Draw.shape(bounds)
 */
 
 /**
