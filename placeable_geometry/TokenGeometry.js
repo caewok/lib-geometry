@@ -392,11 +392,24 @@ export class TokenSubGeometry extends mix(PlaceableGeometry).with(TokenDocumentC
       case TYPES.SPHERICAL: return SpherePrimitive;
       case TYPES.CUBE: return CubePrimitive;
       case TYPES.ELLIPSE: return CylinderPrimitive;
-      case TYPES.HEXAGONAL: return this.useSimpleHexagon ? HexagonCylinderPrimitive : ExtrudedPolygonPrimitive;
+      case TYPES.HEXAGONAL: {
+        // Hexagonal shape is cached, so can call it here and throw away the result.
+        // Use the basic hex shape if hexagonal shape fails.
+        return (!this.useSimpleHexagon(tokenD) && this.hexagonalShape(tokenD))
+          ? ExtrudedPolygonPrimitive : HexagonCylinderPrimitive;
+      }
     }
   }
 
-  get useSimpleHexagon() { return this.placeableDocument.width <= 1 && this.placeableDocument.width === this.placeableDocument.height; }
+  /** @type {boolean} */
+  static useSimpleHexagon(tokenD) { return tokenD.width <= 1 && tokenD.width === tokenD.height; }
+
+  /** @type {DeepReadonly<TokenHexagonalShapeData>|null} */
+  static hexagonalShape(tokenD) {
+    return getHexagonalShape(tokenD.width, tokenD.height, tokenD.shape, canvas.scene.grid.columns ?? false);
+  }
+
+  get useSimpleHexagon() { return this.constructor.useSimpleHexagon(this.placeableDocument); }
 
   get shape() { return this.shapes[0]; } // Tokens currently always only using a single shape.
 
@@ -413,17 +426,16 @@ export class TokenSubGeometry extends mix(PlaceableGeometry).with(TokenDocumentC
     const type = this.constructor.shapeTypeForToken(tokenD);
     const primitiveCl = this.constructor.primitiveClassForToken(tokenD)
     let shape;
-    if ( type === TYPES.HEXAGONAL && !this.useSimpleHexagon ) {
-      const res = getHexagonalShape(tokenD.width, tokenD.height, tokenD.shape, canvas.scene.grid.columns ?? false);
-      if ( res ) {
-        const poly2d = new PIXI.Polygon(res.points);
-        const elevs = this.elevationZ;
-        shape = ExtrudedPolygonPrimitive.fromPolygon(this.placeableId, poly2d, {
-          ...elevs,
-          dims: this.constructor.tokenDimensions(this.placeableDocument),
-          center: this.constructor.tokenCenter(this.placeableDocument),
-        });
-      }
+    if ( type === TYPES.HEXAGONAL && primitiveCl.TYPE === ExtrudedPolygonPrimitive.TYPE ) {
+      // We know from primitiveClassForToken that hex shape returns a valid shape, so don't repeat check here.
+      const res = this.hexagonalShape(tokenD);
+      const poly2d = new PIXI.Polygon(res.points);
+      const elevs = this.elevationZ;
+      shape = ExtrudedPolygonPrimitive.fromPolygon(this.placeableId, poly2d, {
+        ...elevs,
+        dims: this.constructor.tokenDimensions(this.placeableDocument),
+        center: this.constructor.tokenCenter(this.placeableDocument),
+      });
     }
     shape ??= new primitiveCl(this.placeableId);
     this.shapes.push(shape);
