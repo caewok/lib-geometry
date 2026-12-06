@@ -1,5 +1,7 @@
 ## 0.7.4
 Fix undefined error when hexagonal shape calculation fails.
+Rework how CenteredPolygon and CenteredRectangle function with relation to underlying PIXI.Polygon parent.
+
 
 ## 0.7.3
 Fix validation test for extruded polygon.
