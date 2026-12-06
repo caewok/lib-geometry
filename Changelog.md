@@ -1,3 +1,6 @@
+## 0.7.4
+Fix undefined error when hexagonal shape calculation fails.
+
 ## 0.7.3
 Fix validation test for extruded polygon.
 
