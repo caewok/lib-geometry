@@ -1850,6 +1850,84 @@ export class MatrixFloat32 extends mix(AbstractMatrix).with(PoolableMixin) {
 
 }
 
+export class MatrixFloat64 extends mix(AbstractMatrix).with(PoolableMixin) {
+
+  /** @type {string} */
+  static TYPE = "MatrixFloat64";
+
+  /** @type {string[]} */
+  static TYPE_HIERARCHY = [this.TYPE, ...super.TYPE_HIERARCHY ];
+
+  // ----- NOTE: Buffer manager ----- //
+
+  static BUFFER_NUM_MATRICES = 2 ** 4;
+
+  static BUFFER_MAX_NUM_MATRICES = 2 ** 7;
+
+  static BUFFER_DEFAULT_MATRIX_SIZE = 2 ** 4; // 4 x 4 default matrix.
+
+  /**
+   * Current buffer with usable space to define matrices.
+   * @type {BufferManager}
+   */
+  static bufferManager = new BufferManager(this.BUFFER_NUM_MATRICES * this.BUFFER_DEFAULT_MATRIX_SIZE, {
+    typedClass: Float64Array,
+    maxBufferSize: this.BUFFER_MAX_NUM_MATRICES,
+  });
+
+  /**
+   * Get an object from the pool.
+   * Uses an array buffer to allocate the array, which may be reused.
+   * @param {number} nrow
+   * @param {number} ncol
+   * @returns {Matrix}
+   */
+  static create(nrow = 0, ncol = 0) {
+    const obj = super.create();
+    obj.nrow = nrow;
+    obj.ncol = ncol;
+    obj.arr = this.bufferManager.newArray(obj.size);
+    return obj;
+  }
+
+  static tmpMatrix = this.create; // Backward-compatibility
+
+  static onRelease(obj) {
+    this.bufferManager.release(obj.arr);
+    obj.nrow = 0;
+    obj.ncol = 0;
+    obj.arr = [];
+  }
+
+  /**
+   * Like buildNObjects, but uses a distinct buffer shared only by those n object.
+   * Useful if the intent is to transfer the buffer to a worker or webGPU, for example.
+   * @param {number} n
+   * @returns {HPointAbstract[n]}
+   */
+  static allocateNObjects(n, { nrow = 0, ncol = 0 } = {}) {
+    const bm = this.bufferManager;
+    const nElems = nrow * ncol;
+    const ptBytes = bm.bytesPerElement * nElems;
+    const byteSize = ptBytes * n;
+    const buffer = new ArrayBuffer(byteSize);
+    const objs = Array(n);
+    let byteOffset = 0;
+    for ( let i = 0; i < n; i += 1 ) {
+      const obj = new this(nrow, ncol);
+      obj.arr = new bm.typedClass(buffer, byteOffset, nElems);
+      objs[i] = obj;
+      byteOffset += ptBytes;
+    }
+    return objs;
+  }
+
+  static allocate3x3(n) { return this.allocateNObjects(n, { nrow: 3, ncol: 3 }); }
+
+  static allocate4x4(n) { return this.allocateNObjects(n, { nrow: 4, ncol: 4 }); }
+
+}
+
 
 /* Tests
 Matrix = CONFIG.GeometryLib.Matrix
