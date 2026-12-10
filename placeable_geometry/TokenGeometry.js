@@ -428,7 +428,7 @@ export class TokenSubGeometry extends mix(PlaceableGeometry).with(TokenDocumentC
     let shape;
     if ( type === TYPES.HEXAGONAL && primitiveCl.TYPE === ExtrudedPolygonPrimitive.TYPE ) {
       // We know from primitiveClassForToken that hex shape returns a valid shape, so don't repeat check here.
-      const res = this.hexagonalShape(tokenD);
+      const res = this.constructor.hexagonalShape(tokenD);
       const poly2d = new PIXI.Polygon(res.points);
       const elevs = this.elevationZ;
       shape = ExtrudedPolygonPrimitive.fromPolygon(this.placeableId, poly2d, {
