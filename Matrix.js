@@ -8,7 +8,6 @@ import { PoolableMixin, BufferManager } from "./Pool.js";
 import { mix } from "./mixwith.js";
 
 // Basic matrix operations
-// May eventually replace with math.js (when installed, call "math" to get functions)
 // row-major format, so this works:
 // See https://www.modular.com/blog/row-major-vs-column-major-matrices-a-performance-analysis-in-mojo-and-numpy#:~:text=Row%2Dmajor%20and%20column%20major,stored%20in%20contiguous%20memory%20locations.
 /*
@@ -20,6 +19,40 @@ import { mix } from "./mixwith.js";
 
 
 */
+
+/* ----- NOTE: Helper Functions ----- */
+
+/**
+ * Version of "set" that works with plain arrays.
+ * @param {Array|TypedArray} sourceArray
+ * @param {number} [targetOffset=0]
+ * @returns {Array} The modified source array
+ */
+function setNormalArray(sourceArray, targetOffset = 0) {
+  // Ensure target offset is a valid integer.
+  targetOffset = Math.trunc(targetOffset);
+
+  // Reject negative offsets or offsets that exceed the target array capacity.
+  const len = this.length;
+  if ( targetOffset < 0 || targetOffset > len ) throw new RangeError("Offset is out of bounds.");
+
+  // Reject if the incoming source data will overflow the target array.
+  if ( (sourceArray.length + targetOffset) > len ) throw new RangeError("Source is too large for target array at specified offset");
+
+  // Overwrite elements in place.
+  for ( let i = 0, j = targetOffset, n = sourceArray.length; i < n; i += 1, j += 1 ) this[targetOffset] = sourceArray[i];
+  return this;
+}
+
+if ( !Array.prototype.set ) {
+  Object.defineProperty(Array.prototype, 'set', {
+    value: setNormalArray,
+    writable: true,
+    configurable: true
+  });
+}
+
+
 // Improved for speed; uses a flat array to store.
 // Keep separate for the moment until tested.
 class AbstractMatrix {
