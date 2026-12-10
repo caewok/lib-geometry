@@ -1,3 +1,5 @@
+## 0.7.5
+
 ## 0.7.4
 Fix undefined error when hexagonal shape calculation fails.
 Rework how CenteredPolygon and CenteredRectangle function with relation to underlying PIXI.Polygon parent.

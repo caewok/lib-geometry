@@ -4,7 +4,7 @@ Hooks
 */
 "use strict";
 
-export const VERSION = "0.7.4";
+export const VERSION = "0.7.5";
 
 export const GEOMETRY_LIB_ID = "GeometryLib";
 
