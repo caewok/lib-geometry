@@ -6,11 +6,18 @@ CONFIG,
 
 import { GeometricPrimitive } from "./GeometricPrimitive.js";
 import { Polygon3d, Polygons3d } from "../3d/Polygon3d.js";
-import { ModelMatrixAnchor } from "../ModelMatrix.js";
+import { buildModelMatrixClass } from "../ModelMatrix.js";
 import { Point3d } from "../3d/Point3d.js";
 import { GEOMETRY_LIB_ID } from "../const.js";
 import { CutawayPolygon } from "../CutawayPolygon.js";
 import { AABB3d } from "../3d/AABB3d.js";
+import { MatrixFloat32 } from "../Matrix.js";
+
+const ModelMatrixAnchor = buildModelMatrixClass({
+  dims: 4,
+  matrixClass: MatrixFloat32,
+  anchor: true,
+});
 
 /**
  * ModelGeometricPrimitives are one-offs.

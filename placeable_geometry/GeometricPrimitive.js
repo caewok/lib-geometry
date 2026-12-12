@@ -10,12 +10,19 @@ import { VertexObject } from "../placeable_vertices/VertexObject.js";
 import { AABB3d } from "../3d/AABB3d.js";
 import { Point3d } from "../3d/Point3d.js";
 import { combineTypedArrays } from "../util.js";
-import { ModelMatrixAnchor } from "../ModelMatrix.js";
+import { buildModelMatrixClass } from "../ModelMatrix.js";
 import { MatrixFloat32 } from "../Matrix.js";
 import { CutawayPolygon } from "../CutawayPolygon.js";
 import { Plane } from "../3d/Plane.js";
 import { Segment } from "../Segment.js";
 import { Polygon3d } from "../3d/Polygon3d.js";
+
+
+const ModelMatrixAnchor = buildModelMatrixClass({
+  dims: 4,
+  matrixClass: MatrixFloat32,
+  anchor: true,
+});
 
 
 /** @type {Matrix<4,4>} */

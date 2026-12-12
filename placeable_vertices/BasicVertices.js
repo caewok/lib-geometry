@@ -12,11 +12,12 @@ import { GEOMETRY_LIB_ID } from "../const.js";
 import { combineTypedArrays } from "../util.js";
 import { Point3d } from "../3d/Point3d.js";
 import { Sphere } from "../3d/Sphere.js";
-import { ModelMatrix } from "../ModelMatrix.js";
+import { buildModelMatrixClass } from "../ModelMatrix.js";
 import { Triangle3d } from "../3d/Polygon3d.js";
 import { ClipperPaths } from "../ClipperPaths.js";
 import { Clipper2Paths } from "../Clipper2Paths.js";
 import { geoDelaunay } from "./d3-geo-voronoi-bundled.js";
+import { MatrixFloat32 } from "../Matrix.js";
 
 const N = -0.5
 const S = 0.5;
@@ -24,6 +25,11 @@ const W = -0.5;
 const E = 0.5;
 const T = 0.5;
 const B = -0.5;
+
+const ModelMatrix = buildModelMatrixClass({
+  dims: 4,
+  matrixClass: MatrixFloat32,
+});
 
 /*
 All these classes use static methods only.

@@ -3,7 +3,7 @@ PIXI,
 */
 "use strict";
 
-import { MatrixFloat32 } from "./Matrix.js";
+import { Matrix } from "./Matrix.js";
 import { Point3d } from "./3d/Point3d.js";
 import { mix } from "./mixwith.js";
 
@@ -13,15 +13,29 @@ import { mix } from "./mixwith.js";
  * Can use a model buffer for sharing with GPU.
  */
 
-
 /**
  * Stores the rotation, translation, and scale matrices along with the model matrix.
  */
-export class ModelMatrix2d {
-  // Static getters so ModelMatrix can override.
-  static get DIM() { return 3; };
+class ModelMatrix {
 
-  static get multiplyName() { return "multiply3x3"; } // Static getter so ModelMatrix can override.
+  /**
+   * Matrix dimensions.
+   * @type {number}
+   */
+  static DIMS = 0; // Must be defined by subclass.
+
+  /**
+   * Matrix method used to multiply matrices used by this class.
+   * Allows for faster multiplication, i.e., "multiply3x3".
+   * @type {string}
+   */
+  static multiplyName = "multiply";
+
+  /**
+   * Class used to store the matrices.
+   * @type {class} Matrix|MatrixFloat32|MatrixFloat64
+   */
+  static matrixClass = Matrix;
 
   /** @type {DIRTY} */
   #dirty = false;
@@ -44,17 +58,26 @@ export class ModelMatrix2d {
   /**
    * Initialize the matrices that make up the model.
    * @param {number} [additionalMatrices=0] Number of matrices to allocate, in addition to the base 4.
-   * @returns {MatrixFloat32[]} The array of unused matrices
+   * @returns {Matrix[]} The array of unused matrices
    */
   initialize(additionalMatrices = 0) {
-    const allocationType = this.constructor.DIM === 4 ? "allocate4x4" : "allocate3x3";
     const n = 4 + additionalMatrices;
-    const matrices = MatrixFloat32[allocationType](n);
+    const matrices = this.constructor.allocateMatrices(n);
     this._model = matrices.pop().identity();
     this._translation = matrices.pop().identity();
     this._rotation = matrices.pop().identity();
     this._scale = matrices.pop().identity();
     return matrices;
+  }
+
+  /**
+   * Allocate n square matrices of the dimension of this model.
+   * @param {number} n
+   * @returns {Matrix[]}
+   */
+  static allocateMatrices(n) {
+    const dim = this.DIMS;
+    return this.matrixClass.allocateNObjects(n, { nrow: dim, ncol: dim });
   }
 
   /**
@@ -66,7 +89,7 @@ export class ModelMatrix2d {
     return out;
   }
 
-  /** @type {object<MatrixFloat32>} */
+  /** @type {object<Matrix>} */
 
   // User must separately set dirty for each if changes are made. Otherwise use the getters/setters below.
   _rotation = null;
@@ -80,8 +103,9 @@ export class ModelMatrix2d {
 
   /** @type {Point3d} */
   set rotation(angles) {
-    const d3 = this.constructor.DIM === 4;
-    MatrixFloat32.rotationXYZ(angles, { d3, outMatrix: this._rotation });
+    const d3 = this.constructor.DIMS === 4;
+    if ( typeof angles === "number" ) angles = { z: angles };
+    this.constructor.matrixClass.rotationXYZ(angles, { d3, outMatrix: this._rotation });
     this.dirty = true;
   }
 
@@ -90,8 +114,8 @@ export class ModelMatrix2d {
 
   /** @type {PIXI.Point} */
   set translation(vector) {
-    const d3 = this.constructor.DIM === 4;
-    MatrixFloat32.translation(vector, { d3, outMatrix: this._translation });
+    const d3 = this.constructor.DIMS === 4;
+    this.constructor.matrixClass.translation(vector, { d3, outMatrix: this._translation });
     this.dirty = true;
   }
 
@@ -100,24 +124,39 @@ export class ModelMatrix2d {
 
   /** @type {PIXI.Point} */
   set scale(dims) {
-    const d3 = this.constructor.DIM === 4;
-    MatrixFloat32.scale(dims, { d3, outMatrix: this._scale });
+    if ( typeof dims === "number" ) dims = { x: dims, y: dims, z: dims };
+    const d3 = this.constructor.DIMS === 4;
+    this.constructor.matrixClass.scale(dims, { d3, outMatrix: this._scale });
     this.dirty = true;
   }
 
   /**
+   * Get values without using the pool.
+   * @param {PIXI.Point|Point3d} [out]    Defaults to a temporary point.
+   */
+  getRotation(out) { return this.constructor.extractRotationValues(this._rotation, out); }
+
+  getTranslation(out) { return this.constructor.extractTranslationValues(this._translation, out); }
+
+  getScale(out) { return this.constructor.extractScaleValues(this._scale, out); }
+
+
+  /**
    * Extract the values on the last row for the provided translation matrix. Assumes no scaling or rotation.
-   * @param {MatrixFloat32<3x3|4x4>} txMat
+   * @param {Matrix<3x3|4x4>} txMat
+   * @param {PIXI.Point|Point3d} [out]
    * @returns {PIXI.Point|Point3d}
    */
-  static extractTranslationValues(txMat) {
+  static extractTranslationValues(txMat, out) {
     if ( txMat.nrow === 3 ) {
-      return PIXI.Point.tmp.set(
+      out ??= PIXI.Point.tmp;
+      return out.set(
         txMat.getIndex(2, 0),
         txMat.getIndex(2, 1),
       )
     } else {
-      return Point3d.tmp.set(
+      out ??= Point3d.tmp;
+      return out.set(
         txMat.getIndex(3, 0),
         txMat.getIndex(3, 1),
         txMat.getIndex(3, 2),
@@ -126,40 +165,50 @@ export class ModelMatrix2d {
   }
 
   /**
-   * Extract the angle values from the provided rotation matrix. Assumes no scaling or rotation.
-   * @param {MatrixFloat32<3x3|4x4>} txMat
-   * @returns {Point3d}
+   * Extract the angle values from the provided rotation matrix, the inverse of rotationXYZ.
+   * With the row-vector convention:
+   *   R = Rx * Ry * Rz, R[0][2] = sin(y).
+   *   R[0][0..1] = cos(y) * (cos z, sin z).
+   *   R[1][2], R[2][2] = cos(y) * (sin x, cos x).
+   * @param {Matrix<3x3|4x4>} txMat
+   * @param {Point3d} [out]
+   * @returns {Point3d} Radians. For 3x3 matrices, only z is set.
    */
-  static extractRotationValues(rotMat) {
-    const thetaY = Math.asin(rotMat.getIndex(2, 0));
+  static extractRotationValues(rotMat, out) {
+    out ??= Point3d.tmp;
+    if ( rotMat.nrow === 3 ) return out.set(0, 0, Math.atan2(rotMat.getIndex(0, 1), rotMat.getIndex(0, 0)));
 
-    // Handle Gimbal Lock, when thetaY approaches ±90º.
+    const sinY = Math.max(-1, Math.min(1, rotMat.getIndex(0, 2)));
+    const thetaY = Math.asin(sinY);
     let thetaX;
-    let thetaZ;;
-    if ( Math.abs(thetaY).almostEqual(Math.PI_1_2) ) {
-      const sign = Math.sign(thetaY);
-      thetaX = 0;
-      thetaZ = sign * Math.atan2(rotMat.getIndex(0, 1), rotMat.getIndex(1, 1));
+    let thetaZ;
+    if ( Math.abs(sinY) > (1 - 1e-7) ) {
+      // Gimbal lock: x and z are indistinguishable (cos y = 0). Assign everything to x.
+      thetaZ = 0;
+      thetaX = Math.atan2(-Math.sign(sinY) * rotMat.getIndex(1, 0), rotMat.getIndex(1, 1));
     } else {
-      thetaX = Math.atan2(rotMat.getIndex(2, 1), rotMat.getIndex(2, 2));
-      thetaZ = Math.atan2(rotMat.getIndex(1, 0), rotMat.getIndex(0, 0));
+      thetaX = Math.atan2(rotMat.getIndex(1, 2), rotMat.getIndex(2, 2));
+      thetaZ = Math.atan2(rotMat.getIndex(0, 1), rotMat.getIndex(0, 0));
     }
-    return Point3d.tmp.set(thetaX, thetaY, thetaZ);
+    return out.set(thetaX, thetaY, thetaZ);
   }
 
   /**
    * Extract the scale values from the provided rotation matrix. Assumes no translation or rotation.
-   * @param {MatrixFloat32<3x3|4x4>} txMat
+   * @param {Matrix<3x3|4x4>} txMat
+   * @param {PIXI.Point|Point3d} [out]
    * @returns {PIXI.Point|Point3d}
    */
-  static extractScaleValues(scaleMat) {
+  static extractScaleValues(scaleMat, out) {
     if ( scaleMat.nrow === 3 ) {
-      return PIXI.Point.tmp.set(
+      out ??= PIXI.Point.tmp;
+      return out.set(
         scaleMat.getIndex(0, 0),
         scaleMat.getIndex(1, 1),
       )
     } else {
-      return Point3d.tmp.set(
+      out ??= Point3d.tmp;
+      return out.set(
         scaleMat.getIndex(0, 0),
         scaleMat.getIndex(1, 1),
         scaleMat.getIndex(2, 2),
@@ -167,7 +216,7 @@ export class ModelMatrix2d {
     }
   }
 
-  /** @type {MatrixFloat32} */
+  /** @type {Matrix} */
   _model;
 
   get model() {
@@ -188,9 +237,11 @@ export class ModelMatrix2d {
 
   clone(out) {
     out ??= new this.constructor();
+    out.initialize();
     this._rotation.clone(out._rotation);
     this._scale.clone(out._scale);
     this._translation.clone(out._translation);
+    out.dirty = true;
     return out;
   }
 
@@ -220,18 +271,9 @@ export class ModelMatrix2d {
   }
 }
 
-/**
- * Stores the rotation, translation, and scale matrices along with the model matrix.
- */
-export class ModelMatrix extends ModelMatrix2d {
-  static get DIM() { return 4; }
-
-  static get multiplyName() { return "multiply4x4"; }
-
-}
 
 /**
- * NOTE: ModelCenterMixin
+ * NOTE: ModelAnchorMixin
  * Transform the model using a separate matrix before applying the rest.
  * Typically used to center an object before applying scale/rotation/translation.
  * Undoes that tranformation after the scale/rotation/translation happens.
@@ -245,7 +287,7 @@ export const ModelAnchorMixin = superclass => {
       return matrices;
     }
 
-    /** @type {MatrixFloat32} */
+    /** @type {Matrix} */
     _anchor = null;
 
     get anchor() {
@@ -253,8 +295,8 @@ export const ModelAnchorMixin = superclass => {
     }
 
     set anchor(value) {
-      const d3 = this.constructor.DIM === 4;
-      MatrixFloat32.translation(value, { d3, outMatrix: this._anchor });
+      const d3 = this.constructor.DIMS === 4;
+      this.constructor.matrixClass.translation(value, { d3, outMatrix: this._anchor });
       this.dirty = true;
     }
 
@@ -296,17 +338,23 @@ export const ModelAnchorMixin = superclass => {
 export const ModelInverseMixin = superclass => {
 
   return class extends superclass {
-    /** @type {MatrixFloat32} */
+    /** @type {Matrix} */
     _inverse = null
 
-    get modelInverse() {
-      if ( this.dirty ) this.update();
-      return this._inverse;
-    }
+    /** @type {number} The model dataVersion that the inverse matches. */
+    #inverseVersion = -1;
 
-    update() {
-      super.update();
-      this._model.invert(this._inverse);
+    /**
+     * Inverting is expensive compared to updating the model, so it is done only when requested.
+     * @type {Matrix}
+     */
+    get modelInverse() {
+      const model = this.model; // Updates the model if dirty.
+      if ( this.#inverseVersion !== this.dataVersion ) {
+        model.invert(this._inverse);
+        this.#inverseVersion = this.dataVersion;
+      }
+      return this._inverse;
     }
 
     initialize(additionalMatrices = 0) {
@@ -323,21 +371,35 @@ export const ModelInverseMixin = superclass => {
   };
 };
 
-// --> ModelMatrix
+/**
+ * Build a specific model matrix class.
+ * @param {object} [opts]
+ * @param {3|4} [opts.dims=4]
+ * @param {boolean} [opts.inverse=false]
+ * @param {boolean} [opts.anchor=false]
+ * @param {typeof Matrix} [opts.matrixClass=Matrix]
+ * @returns {typeof ModelMatrixAbstract}
+ */
+export function buildModelMatrixClass({ dims = 4, inverse = false, anchor = false, matrixClass = Matrix } = {}) {
+  let multiplyName;
+  switch ( dims ) {
+    case 3: multiplyName = "multiply3x3"; break;
+    case 4: multiplyName = "multiply4x4"; break;
+    default: multiplyName = "multiply";
+  }
+  const dimsMixin = superclass => {
+    return class extends superclass {
+      static DIMS = dims;
 
+      static matrixClass = matrixClass;
 
-export class ModelMatrix2dInverse extends mix(ModelMatrix2d).with(ModelInverseMixin) {}
+      static multiplyName = multiplyName;
+    };
+  };
 
-export class ModelMatrix2dAnchor extends mix(ModelMatrix2d).with(ModelAnchorMixin) {}
-
-// -->
-export class ModelMatrix2dAnchorInverse extends mix(ModelMatrix2d).with(ModelAnchorMixin, ModelInverseMixin) {}
-
-export class ModelMatrixInverse extends mix(ModelMatrix).with(ModelInverseMixin) {}
-
-// -->
-export class ModelMatrixAnchor extends mix(ModelMatrix).with(ModelAnchorMixin) {}
-
-// -->
-export class ModelMatrixAnchorInverse extends mix(ModelMatrix).with(ModelAnchorMixin, ModelInverseMixin) {}
-
+  // Combine the mixins to a single class.
+  const mixins = [dimsMixin];
+  if ( anchor ) mixins.push(ModelAnchorMixin);
+  if ( inverse ) mixins.push(ModelInverseMixin);
+  return mix(ModelMatrix).with(...mixins);
+}

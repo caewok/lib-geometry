@@ -13,7 +13,7 @@ import { extractPixels } from "./extract-pixels.js";
 import { roundFastPositive, bresenhamLine, bresenhamLineIterator, trimLineSegmentToPixelRectangle, clamp } from "./util.js";
 import { Draw } from "./Draw.js";
 import { MatrixFloat32 } from "./Matrix.js";
-import { ModelMatrix2dAnchorInverse } from "./ModelMatrix.js";
+import { buildModelMatrixClass } from "./ModelMatrix.js";
 import { AABB2d } from "./AABB.js";
 import * as MarchingSquares from "./marchingsquares-esm.js";
 
@@ -43,6 +43,13 @@ import * as MarchingSquares from "./marchingsquares-esm.js";
  * move from the local pixels to canvas pixels.
  * Transforms apply from the cache center by default.
  */
+
+const ModelMatrix2dAnchorInverse = buildModelMatrixClass({
+  dims: 3,
+  matrixClass: MatrixFloat32,
+  inverse: true,
+  anchor: true,
+});
 
 export class LocalCoordinateCache extends AABB2d {
 
