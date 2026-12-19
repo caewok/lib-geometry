@@ -1,10 +1,17 @@
 /* globals
 canvas,
+ClipperLib,
+CONFIG,
+CONST,
+foundry,
 PIXI,
 */
 "use strict";
 
 import { Segment } from "./Segment.js";
+import { Ellipse } from "./Ellipse.js";
+import { pixelsToGridUnits, gridUnitsToPixels } from "./util.js";
+import { GEOMETRY_LIB_ID } from "./const.js";
 
 /**
  * Static utility methods to create and modify PIXI.Polygon shapes relative to an anchor point.
@@ -69,6 +76,26 @@ export class ShapeBuilder {
   }
 
   /**
+   * Create a rectangle the way the Foundry v14 rectangle region shape defines it.
+   * The origin is the location of the anchor point. The anchor is a fraction of the width and height:
+   * (0, 0) is the top left corner, (0.5, 0.5) the center, (1, 1) the bottom right. The rectangle turns
+   * about the anchor, which stays at the origin.
+   * @param {object} origin           Location of the anchor point; x, y
+   * @param {object} anchor           Anchor as a fraction of width and height; x, y (Foundry's anchorX, anchorY)
+   * @param {number} width            Extent along x, before rotation
+   * @param {number} height           Extent along y, before rotation
+   * @param {number} [rotation=0]     Radians, about the origin. (Foundry's shape data stores degrees.)
+   * @param {PIXI.Polygon} [out]
+   * @returns {PIXI.Polygon}
+   */
+  static rectangleFromAnchor(origin, anchor, width, height, rotation = 0, out) {
+    using topLeft = PIXI.Point.tmp;
+    origin.subtract(anchor.multiply({ x: width, y: height }, topLeft), topLeft); // origin - (anchor * { width, height})
+    out = this.rectangleFromTopLeft(topLeft, width, height, out);
+    return rotation ? this.rotateFromPoint(out, rotation, origin, out) : out;
+  }
+
+  /**
    * Build a 2d cone shape per FoundryVTT rules.
    * @param {Point2d} apex            Origin of the cone
    * @param {number} radius           Distance from apex along center of cone to the curve, in pixel units
@@ -89,22 +116,22 @@ export class ShapeBuilder {
       }
 
       case "round":
-        arcCircle = this.roundConeCircle(apex, radius, theta, rotation);
-        arcStartAngle = Math.normalizeRadians(-Math.PI_1_2 + rotation);
-        arcEndAngle = Math.normalizeRadians(Math.PI_1_2 + rotation);
+        arcCircle = this.roundConeCircle(apex, radius);
+        arcStartAngle = Math.normalizeRadians(rotation - (theta / 2));
+        arcEndAngle = arcStartAngle + theta;
         break;
 
       case "semicircle":
         arcCircle = this.semiCircleConeCircle(apex, radius, theta, rotation);
-        arcStartAngle = Math.normalizeRadians(-Math.PI_1_2 + rotation);
-        arcEndAngle = Math.normalizeRadians(Math.PI_1_2 + rotation);
+        arcStartAngle = Math.normalizeRadians(rotation - Math.PI_1_2);
+        arcEndAngle = arcStartAngle + Math.PI;
         break;
 
       default: throw new Error("Cone type not recognized.");
     }
 
     // Construct the arc polygon.
-    density ||= PIXI.Circle.approximateVertexDensity(canvas.grid.size * 2);
+    density ||= PIXI.Circle.approximateVertexDensity(arcCircle.radius);
     const arcPoints = arcCircle.pointsForArc(arcStartAngle, arcEndAngle, { density, includeEndpoints: true });
     const coneShape = new PIXI.Polygon(apex, ...arcPoints);
     return coneShape;
@@ -122,14 +149,14 @@ export class ShapeBuilder {
    * @returns {PIXI.Polygon}
    */
   static rotateFromPoint(polygon, angle, anchor, out) {
-    anchor ??= this.#centroid(polygon);
+    using anchorPt = anchor ? anchor.clone() : polygon.center;
     const c = this.#snap(Math.cos(angle));
     const s = this.#snap(Math.sin(angle));
-    const { x: ax, y: ay } = anchor;
+    const { x: ax, y: ay } = anchorPt;
     return this.#map(polygon, out, (x, y) => {
       const dx = x - ax;
       const dy = y - ay;
-      return [ax + (dx * c) - (dy * s), ay + (dx * s) + (dy * c)];
+      return { x: ax + (dx * c) - (dy * s), y: ay + (dx * s) + (dy * c) };
     });
   }
 
@@ -143,10 +170,10 @@ export class ShapeBuilder {
    * @returns {PIXI.Polygon}
    */
   static translateFromPoint(polygon, destination, anchor, out) {
-    anchor ??= this.#centroid(polygon);
-    const dx = destination.x - anchor.x;
-    const dy = destination.y - anchor.y;
-    return this.#map(polygon, out, (x, y) => [x + dx, y + dy]);
+    using anchorPt = anchor ? anchor.clone() : polygon.center;
+    const dx = destination.x - anchorPt.x;
+    const dy = destination.y - anchorPt.y;
+    return this.#map(polygon, out, (x, y) => ({ x: x + dx, y: y + dy }));
   }
 
   /**
@@ -159,9 +186,515 @@ export class ShapeBuilder {
    * @returns {PIXI.Polygon}
    */
   static scaleFromPoint(polygon, scaleX, scaleY = scaleX, anchor, out) {
-    anchor ??= this.#centroid(polygon);
-    const { x: ax, y: ay } = anchor;
-    return this.#map(polygon, out, (x, y) => [ax + ((x - ax) * scaleX), ay + ((y - ay) * scaleY)]);
+    using anchorPt = anchor ? anchor.clone() : polygon.center;
+    const { x: ax, y: ay } = anchorPt;
+    return this.#map(polygon, out, (x, y) => ({ x: ax + ((x - ax) * scaleX), y: ay + ((y - ay) * scaleY) }));
+  }
+
+  // ----- NOTE: From Region Shapes ----- //
+
+  /**
+   * Each method can take a region shape data object directly. Its parameters thus
+   * mimic that of the shape data. Alternative parameters are provided to avoid unnecessary coercions.
+   * (degrees <> radians and pixel units <> grid units)
+   */
+
+  /**
+   * Switch between region shapes.
+   * @param {RegionShapeData|object} shapeData
+   * @param {string} shapeData.type
+   * @returns {(PIXI.Polygon|PIXI.Circle|Ellipse|PIXI.Polygon)[]}
+   */
+  static fromRegionShape(shapeData) {
+    switch ( shapeData.type ) {
+      case "cone": return this.fromConeShape(shapeData);
+      case "rectangle": return this.fromRectangleShape(shapeData);
+      case "circle": return this.fromCircleShape(shapeData);
+      case "ellipse": return this.fromEllipseShape(shapeData);
+      case "line": return this.fromLineShape(shapeData);
+      case "emanation": return this.fromEmanationShape(shapeData);
+      case "polygon": return this.fromPolygonShape(shapeData);
+      case "grid": return this.fromGridShape(shapeData);
+      case "ring": return this.fromRingShape(shapeData);
+      default: throw Error("ShapeBuilder.fromRegionShape|Shape not recognized.");
+    }
+  }
+
+  /**
+   * Polygon region shape.
+   * @param {PolygonShapeData|object} opts
+   * @param {number[]} [opts.points]
+   * @param {number<degrees>} [opts.rotation]
+   * @param {number<radians>} [opts.rotationRad]
+   * @returns {PIXI.Polygon[]}
+   */
+  static fromPolygonShape({
+    points,
+
+    // Grid units, degrees
+    rotation,
+
+    // Pixel units, radians
+    rotationRad,
+
+  } = {}) {
+
+    const poly = new PIXI.Polygon(points);
+    rotationRad ??= Math.toRadians(rotation || 0);
+    if ( rotationRad ) this.rotateFromPoint(poly, rotationRad, undefined, poly);
+    return [poly];
+  }
+
+  /**
+   * Line region shape.
+   * @param {LineShapeData|object} opts
+   * @param {number} [opts.x]
+   * @param {number} [opts.y]
+   * @param {boolean} [opts.gridBased]            Should the shape follow grid rules?
+   *
+   * @param {number<degrees>} [opts.rotation]
+   * @param {number<radians>} [opts.rotationRad]
+   *
+   * @param {number<grid units>} [opts.widthGridded]
+   * @param {number<pixel units>} [opts.width]
+   *
+   * @param {number<grid units>} [opts.lengthGridded]
+   * @param {number<pixel units>} [opts.length]
+   * @returns {PIXI.Polygon}
+
+   */
+  static fromLineShape({
+    x, y,
+    gridBased = false,
+
+    // Grid units, degrees
+    rotation,
+    widthGridded,
+    lengthGridded,
+
+    // Pixel units, radians
+    rotationRad,
+    width,
+    length,
+
+    } = {}) {
+
+    using origin = PIXI.Point.tmp.set(x, y);
+    if ( gridBased ) {
+      lengthGridded ??= pixelsToGridUnits(length);
+      widthGridded ??= pixelsToGridUnits(width);
+      rotation ??= Math.toDegrees(rotationRad|| 0);
+
+      return [new PIXI.Polygon(canvas.grid.getLine(origin, lengthGridded, widthGridded, rotation))];
+
+    } else {
+      rotationRad ??= Math.toRadians(rotation  || 0);
+      length ??= gridUnitsToPixels(lengthGridded);
+      width ??= gridUnitsToPixels(widthGridded);
+      return [this.rectangularRayFromPoint(origin, rotationRad, length, width)];
+    }
+  }
+
+  /**
+   * Cone region shape.
+   * @param {ConeShapeData|object} opts
+   * @param {number} [opts.x]
+   * @param {number} [opts.y]
+   * @param {"round"|"flat"|"semicircle"} [opts.curvature]
+   * @param {number} [opts.density]
+   * @param {boolean} [opts.gridBased]            Should the shape follow grid rules?
+   *
+   * @param {number<degrees>} [opts.rotation]
+   * @param {number<radians>} [opts.rotationRad]
+   *
+   * @param {number<degrees>} [opts.angle]
+   * @param {number<radians>} [opts.angleRad]
+   *
+   * @param {number<grid units>} [opts.radiusGridded]
+   * @param {number<pixel units>} [radius]
+   *
+   * @returns {PIXI.Polygon}
+   */
+  static fromConeShape({
+    x, y,
+    curvature = "round",
+    gridBased = false,
+    density,
+
+    // Grid units, degrees
+    angle,
+    radiusGridded,
+    rotation,
+
+    // Pixel units, radians
+    angleRad,
+    rotationRad,
+    radius,
+  } = {}) {
+
+    using apex = PIXI.Point.tmp.set(x, y);
+    if ( gridBased ) {
+      radiusGridded ??= pixelsToGridUnits(radius);
+      rotation ??= Math.toDegrees(rotationRad || 0);
+      angle ??= Math.toDegrees(angleRad || Math.PI / 3);
+      return [new PIXI.Polygon(canvas.grid.getCone(apex, radiusGridded, rotation, angle))];
+    } else {
+      radius ??= gridUnitsToPixels(radiusGridded);
+      angleRad ??= Math.toRadians(angle || 60);
+      rotationRad ??= Math.toRadians(rotation || 0);
+      return [this.construct2dConeShape(apex, radius, angleRad, rotationRad, curvature, density)];
+    }
+  }
+
+  /**
+   * Rectangle region shape.
+   * @param {RectangleShapeData|object} opts
+   * @param {number} [opts.x]
+   * @param {number} [opts.y]
+   * @param {number} [opts.anchorX]       Anchor point: 0,0 for TL, 0.5,0.5 for center, 1,1 for BR
+   * @param {number} [opts.anchorY]
+   * @param {boolean} [opts.gridBased]            Should the shape follow grid rules?
+   *
+   * @param {number<degrees>} [opts.rotation]
+   * @param {number<radians>} [opts.rotationRad]
+   *
+   * @param {number<degrees>} [opts.angle]
+   * @param {number<radians>} [opts.angleRad]
+   *
+   * @param {number<grid units>} [opts.radiusGridded]
+   * @param {number<pixel units>} [opts.radius]
+   *
+   * @returns {PIXI.Polygon}
+   */
+  static fromRectangleShape({
+    x, y,
+    anchorX, anchorY,
+    gridBased = false,
+
+    // Grid units, degrees
+    heightGridded,
+    widthGridded,
+    rotation,
+
+    // Pixel units, radians
+    rotationRad,
+    height,
+    width,
+  } = {}) {
+
+    using origin = PIXI.Point.tmp.set(x, y);
+    using anchor = PIXI.Point.tmp.set(anchorX, anchorY);
+    if ( gridBased ) {
+      heightGridded ??= pixelsToGridUnits(height);
+      widthGridded ??= pixelsToGridUnits(width);
+      rotation ??= Math.toDegrees(rotationRad || 0);
+      return [new PIXI.Polygon(canvas.grid.getRectangle(origin, widthGridded, heightGridded, anchor, rotation))];
+    } else {
+      height ??= gridUnitsToPixels(heightGridded);
+      width ??= gridUnitsToPixels(widthGridded);
+      rotationRad ??= Math.toRadians(rotation || 0);
+      return [this.rectangleFromAnchor(origin, anchor, width, height, rotationRad)];
+    }
+  }
+
+  /**
+   * Circle region shape.
+   * @param {CircleShapeData|object} opts
+   * @param {number} [opts.x]
+   * @param {number} [opts.y]
+   * @param {boolean} [opts.gridBased]            Should the shape follow grid rules?
+   *
+   * @param {number<degrees>} [opts.radius]
+   * @param {number<radians>} [opts.radiusRad]
+   *
+   * @returns {PIXI.Circle}
+   */
+  static fromCircleShape({
+    x, y,
+    gridBased = false,
+
+    // Grid units, degrees
+    radiusGridded,
+
+    // Pixel units, radians
+    radius,
+  } = {}) {
+
+    if ( gridBased ) {
+      using origin = PIXI.Point.tmp.set(x, y);
+      radiusGridded ??= pixelsToGridUnits(radius);
+      return [new PIXI.Polygon(canvas.grid.getCircle(origin, radiusGridded))];
+    } else {
+      radius ??= gridUnitsToPixels(radiusGridded);
+      return [new PIXI.Circle(x, y, radius)];
+    }
+  }
+
+  /**
+   * Ellipse region shape.
+   * @param {RectangleShapeData|object} opts
+   * @param {number} [opts.x]
+   * @param {number} [opts.y]
+   * @param {boolean} [opts.gridBased]            Should the shape follow grid rules?
+   *
+   * @param {number<degrees>} [opts.rotation]
+   * @param {number<radians>} [opts.rotationRad]
+   *
+   * @param {number<grid units>} [opts.radiusXGridded]
+   * @param {number<pixel units>} [opts.radiusX]
+   *
+   * @param {number<grid units>} [opts.radiusYGridded]
+   * @param {number<pixel units>} [opts.radiusY]
+   *
+   * @returns {PIXI.Polygon|Ellipse}
+   */
+  static fromEllipseShape({
+    x, y,
+    gridBased = false,
+
+    // Grid units, degrees
+    radiusXGridded,
+    radiusYGridded,
+    rotation,
+
+    // Pixel units, radians
+    radiusX,
+    radiusY,
+    rotationRad,
+  } = {}) {
+
+    if ( gridBased ) {
+      using origin = PIXI.Point.tmp.set(x, y);
+      radiusXGridded ??= pixelsToGridUnits(radiusX);
+      radiusYGridded ??= pixelsToGridUnits(radiusY);
+      rotation ??= Math.toDegrees(rotationRad || 0);
+      return [new PIXI.Polygon(canvas.grid.getEllipse(origin, radiusXGridded, radiusYGridded, rotation))];
+    } else {
+      rotationRad ??= Math.toRadians(rotation || 0);
+      radiusX ??= gridUnitsToPixels(radiusXGridded);
+      radiusY ??= gridUnitsToPixels(radiusYGridded);
+      return [new Ellipse(x, y, radiusX, radiusY, { radians: rotationRad, rotation })];
+    }
+  }
+
+  /**
+   * Emanation (rounded rectangle) region shape.
+   * Does not handle holes.
+   * @param {EmanationShapeData|object} opts
+   * @param {boolean} [opts.gridBased]            Should the shape follow grid rules?
+   *
+   * @param {number<degrees>} [opts.rotation]
+   * @param {number<radians>} [opts.rotationRad]
+   *
+   * @param {number<grid units>} [opts.radiusGridded]
+   * @param {number<pixel units>} [opts.radius]
+   *
+   * // Base
+   * @param {object} [opts.base]
+   * @param {number} [opts.base.height]           Height (y) of token as multiple of grid space
+   * @param {number} [opts.base.width]            Width (x) of token as multiple of grid space
+   * @param {number} [opts.base.x]
+   * @param {number} [opts.base.y]
+   * @param {"token"|"circle"|"ellipse"|"rectangle"|"line"|other} [opts.base.type]
+   *
+   * @param {number<degrees>} [opts.base.rotation]
+   * @param {number<radians>} [opts.base.rotationRad]
+   *
+
+   *
+   * @returns {PIXI.Polygon}
+   */
+  static fromEmanationShape({
+    x, y,
+    gridBased = false,
+
+    rotation,
+    rotationRad,
+
+    radiusGridded,
+    radius,
+
+    base,
+
+  } = {}) {
+    // From EmanationShapeData#_createClipperPolyTree
+    // translate the base shape to match the x,y values.
+    if ( !base ) return [new PIXI.Polygon()];
+
+    // If no radius, use the token shape as the base size.
+    radius ??= gridUnitsToPixels(radiusGridded);
+    if ( radius <= 0 ) {
+      if ( base.hole ) return new PIXI.Polygon();
+      return foundry.data.PolygonTree.fromClipperPolyTree(base.clipperPolyTree).polygons;
+    }
+
+    // Determine the grid status of the base.
+    const grid = gridBased ? canvas.scene.grid : canvas.scene.gridlessGrid;
+    base = base.type === "token" ? base._getTokenShape() : base;
+    const baseGrid = base.gridBased ? base.grid : base.gridlessGrid;
+
+    // Circle
+    if ( (base.type === "circle") && (baseGrid.isGridless === grid.isGridless)
+      && (!grid.isSquare || ((grid.diagonals !== CONST.GRID_DIAGONALS.ALTERNATING_1)
+      && (grid.diagonals !== CONST.GRID_DIAGONALS.ALTERNATING_2))) ) {
+      const distancePixels = grid.size / grid.distance;
+      x ??= base.x;
+      y ??= base.y;
+      return [grid.getCircle({x, y}, (base.radius + radius) / distancePixels)];
+    }
+
+    let minkowskiSum;
+
+    // Euclidean ellipse.
+    if ( (base.type === "ellipse") && baseGrid.isGridless && grid.isGridless ) {
+      x ??= base.x;
+      y ??= base.y;
+      if ( typeof rotationRad === "undefined" ) {
+        if ( typeof rotation === "undefined" ) rotationRad = Math.toDegrees(base.rotation || 0);
+        else rotationRad = Math.toRadians(rotation || 0);
+      }
+
+      rotation ??= rotationRad ?? base.rotation;
+      const r1 = base.radiusX;
+      const r2 = base.radiusY;
+      const r3 = radius;
+      const maxR = Math.max(r1, r2) + r3;
+      const n = Math.max(Math.ceil(Math.PI / Math.acos(Math.max(maxR - 0.25, 0) / maxR)), 4);
+      const points = new Array(n);
+      const cos = Math.cos(rotation);
+      const sin = Math.sin(rotation);
+      for ( let i = 0, j = 0; i < n; i++ ) {
+        const a = 2 * Math.PI * (i / n);
+        const c = Math.cos(a);
+        const s = Math.sin(a);
+        const nx = c * r2;
+        const ny = s * r1;
+        const nd = Math.hypot(nx, ny);
+        const dx = (c * r1) + (nx / nd * r3);
+        const dy = (s * r2) + (ny / nd * r3);
+        points[j++] = x + ((cos * dx) - (sin * dy));
+        points[j++] = y + ((sin * dx) + (cos * dy));
+      }
+      minkowskiSum = points;
+    }
+
+    // Rounded rectangle / line
+    else if ( (base.type === "rectangle") || (base.type === "line") ) {
+      const distancePixels = grid.size / grid.distance;
+      const range = radius / distancePixels;
+      const poly = this.translateFromPoint(base.polygons[0], { x, y });
+      const [x0, y0, x1, y1, x2, y2, x3, y3] = poly.points;
+      minkowskiSum = [
+        ...grid.getCone({x: x0, y: y0}, range, rotation + 225, 90).slice(1),
+        ...grid.getCone({x: x1, y: y1}, range, rotation + 315, 90).slice(1),
+        ...grid.getCone({x: x2, y: y2}, range, rotation + 45, 90).slice(1),
+        ...grid.getCone({x: x3, y: y3}, range, rotation + 135, 90).slice(1)
+      ];
+    }
+
+    // Any other shape type
+    else {
+      const tokenPath = base.clipperPaths[0]; // TODO: Translate this by x,y?
+      const distancePixels = grid.size / grid.distance;
+      const range = radius / distancePixels;
+
+      // Compute the path of the emanation circle
+      const emanationPath = [];
+      for ( const {x, y} of grid.getCircle({x: 0, y: 0}, range) ) {
+        emanationPath.push({
+          X: Math.round(x * CONST.CLIPPER_SCALING_FACTOR),
+          Y: Math.round(y * CONST.CLIPPER_SCALING_FACTOR)
+        });
+      }
+
+      // Compute the Minkowski sum of the token's shape and the emanation circle
+      const intermediateSolution = ClipperLib.Clipper.MinkowskiSum(emanationPath, tokenPath, true);
+
+      // The intermediate solution is broken, we need to fix it
+      const solution = new ClipperLib.PolyTree();
+      const clipper = new ClipperLib.Clipper();
+      clipper.StrictlySimple = true;
+      clipper.AddPaths(intermediateSolution, ClipperLib.PolyType.ptSubject, true);
+      clipper.Execute(ClipperLib.ClipType.ctUnion, solution, ClipperLib.PolyFillType.pftEvenOdd,
+        ClipperLib.PolyFillType.pftEvenOdd);
+      minkowskiSum = solution.Childs()[0].Contour();
+    }
+
+    // Ignoring holes for now.
+    // Convert to a polygon.
+    const ClipperPaths = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths;
+    const path = new ClipperPaths([minkowskiSum]);
+    return path.toPolygons();
+  }
+
+  /**
+   * Grid region shape.
+   * @param {GridShapeData|object} opts
+   * @param {object[]} offsets            Array of { i, j } offset points.
+   * @param {number<degrees>} rotation             Currently unused
+   * @param {number<radians>} rotationRad          Currently unused
+   * @returns {PIXI.Polygon[]}
+   */
+  static fromGridShape({
+    offsets, // Array of [{ i, j }]
+
+    // rotation, // Currently unused.
+    // rotationRad, // Currently unused.
+
+  } = {}) {
+    // From GridShape#_createClipperPolyTree
+    if ( offsets.length === 0 ) return [new PIXI.Polygon()];
+    if ( offsets.length === 1 ) return [new PIXI.Polygon(canvas.grid.getVertices(offsets[0]))];
+
+    const polys = [];
+    const vertices = canvas.grid.getShape();
+    const n = vertices.length * 2;
+
+    for ( const offset of offsets ) {
+      const center = canvas.grid.getCenterPoint(offset);
+      const pts = new Array(n);
+      let i = 0;
+      for ( const vertex of vertices ) {
+        pts[i++] = center.x + vertex.x;
+        pts[i++] = center.y + vertex.y;
+      }
+      polys.push(new PIXI.Polygon(pts));
+    }
+
+    const ClipperPaths = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths;
+    return ClipperPaths.combinePolygons(polys);
+  }
+
+  /**
+   * Ring region shape.
+   * @param {GridShapeData|object} opts
+   * @param {object[]} offsets            Array of { i, j } offset points.
+   * @param {number<degrees>} rotation             Currently unused
+   * @param {number<radians>} rotationRad          Currently unused
+   * @returns {PIXI.Polygon[]}
+   */
+  static fromRingShape({
+    x, y,
+    gridBased = false,
+    // density, // Currently unused.
+
+    // Grid units, degrees
+    innerWidthGridded,
+    outerWidthGridded,
+    radiusGridded,
+
+    // Pixel units, radians
+    innerWidth,
+    outerWidth,
+    radius,
+
+  } = {}) {
+
+    const grid = gridBased ? canvas.scene.grid : canvas.scene.gridlessGrid;
+    radiusGridded ??= pixelsToGridUnits(radius);
+    innerWidthGridded ??= pixelsToGridUnits(innerWidth);
+    outerWidthGridded ??= pixelsToGridUnits(outerWidth);
+    return grid.getRing({ x, y }, radiusGridded, innerWidthGridded, outerWidthGridded);
   }
 
   // ----- NOTE: Cone helpers ----- //
@@ -184,45 +717,6 @@ export class ShapeBuilder {
     const c = apex.fromAngle(rotation + halfAngle, sideLength);
     return new Segment(b, c);
   }
-
-  /**
-   * Base points for a semicircle cone.
-   * @param {PIXI.Point} apex         Origin (top point) of the cone
-   * @param {number} radius           Radius of the cone arc
-   * @param {number} theta            Cone angle, in radians
-   * @param {number} [rotation=0]     Cone rotation, in radians
-   * @returns {Segment}
-   */
-  static semiCircleConeBase(apex, totalLength, theta, rotation = 0) {
-    // Find the length of a leg.
-    // l = h / cos(theta / 2)
-    const halfAngle = theta / 2;
-    const h = totalLength / (1 + Math.tan(halfAngle));
-    const sideLength = h / ( Math.cos(halfAngle));
-
-    // Project the base points using the side length and angles.
-    const a = apex.fromAngle(rotation - halfAngle, sideLength);
-    const b = apex.fromAngle(rotation + halfAngle, sideLength);
-    return new Segment(a, b);
-  }
-
-  /**
-   * Base points for a round cone.
-   * @param {PIXI.Point} apex         Origin (top point) of the cone
-   * @param {number} radius           Radius of the cone arc
-   * @param {number} theta            Cone angle, in radians
-   * @param {number} [rotation=0]     Cone rotation, in radians
-   * @returns {Segment}
-   */
-  static roundConeBase(apex, radius, theta, rotation) {
-    const halfAngle = theta / 2;
-
-    // Project a and b by the radius along the half angle.
-    const a = apex.fromAngle(rotation - halfAngle, radius);
-    const b = apex.fromAngle(rotation + halfAngle, radius);
-    return new Segment(a, b);
-  }
-
 
   /**
    * Get the circle shape the forms the round cone arc.
@@ -307,13 +801,6 @@ export class ShapeBuilder {
   /** Avoid cos(π/2) = 6e-17, so right angles give exact coordinates. */
   static #snap(v) { return Math.abs(v) < 1e-12 ? 0 : v; }
 
-  static #centroid(polygon) {
-    const c = polygon.center;
-    const out = { x: c.x, y: c.y };
-    c.release?.(); // Centroid is a pooled temporary point.
-    return out;
-  }
-
   /** Clear cached values that depend on the points. A negative scale can flip the orientation. */
   static #refresh(poly) {
     poly._isPositive = undefined;
@@ -328,18 +815,19 @@ export class ShapeBuilder {
     return out;
   }
 
-  /** Apply fn(x, y) => [x, y] to every point; handle out === polygon. */
+  /** Apply fn(x, y) => { x, y } to every point; handle out === polygon. */
   static #map(polygon, out, fn) {
-    const src = polygon.points;
-    const n = src.length;
-    const pts = new Array(n);
-    for ( let i = 0; i < n; i += 2 ) [pts[i], pts[i + 1]] = fn(src[i], src[i + 1]);
+    const n = polygon.points.length;
     out ??= new PIXI.Polygon();
-    if ( out === polygon ) {
-      // Keep the same array so other references see the change.
-      for ( let i = 0; i < n; i += 1 ) src[i] = pts[i];
-    } else out.points = pts;
-    if ( out !== polygon && "closeStroke" in polygon ) out.closeStroke = polygon.closeStroke;
+    out.points.length = n;
+    let i = 0;
+    for ( const pt of polygon.iteratePoints() ) {
+      const res = fn(pt.x, pt.y);
+      out.points[i++] = res.x;
+      out.points[i++] = res.y;
+    }
+
+    out.closeStroke = polygon.closeStroke;
     this.#refresh(out);
     return out;
   }

@@ -13,6 +13,7 @@ export * as placeableProperties from "./placeable_properties/_module.mjs";
 
 export * as sdf from "./sdf/_module.mjs";
 
+export * from "./ShapeBuilder.js";
 export * from "./Segment.js";
 export * from "./AABB.js";
 export * from "./ClipperPaths.js";

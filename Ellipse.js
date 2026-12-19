@@ -60,9 +60,11 @@ export class Ellipse extends PIXI.Ellipse {
    * Optional:
    * @param {Number}  rotation  Amount in degrees the ellipse is rotated
    */
-  constructor(x, y, halfWidth, halfHeight, { rotation = 0 } = {}) {
+  constructor(x, y, halfWidth, halfHeight, { rotation = 0, radians } = {}) {
     super(x, y, halfWidth, halfHeight);
-    this.rotation = rotation;
+
+    if ( radians ) this.radians = radians;
+    else this.rotation = rotation;
   }
 
   clone() {
