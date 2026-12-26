@@ -534,7 +534,7 @@ export class TileGeometry extends mix(Object).with(GeometrySubclassMixin, TileDo
     AABB3d.fromTileDocument(this.placeableDocument, this.aabb);
   }
 
-  #calculatedSubtype = "full";
+  #calculatedSubtype = "";
 
   get ignore() { return this.full; }
 
