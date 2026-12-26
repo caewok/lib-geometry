@@ -69,6 +69,11 @@ export class Sphere {
     if ( radius ) this.radius = radius;
   }
 
+  release() {
+    this.center.release():
+    this.#radius = 0;
+    this.#radiusSquared = 0;
+  }
 
   invertRole() { this.isHole = !this.isHole; }
 
