@@ -1121,6 +1121,7 @@ export class GeometricPrimitive {
         center.subtract(pt, delta);
         delta.x = Math.sign(delta.x); // 1 pixel
         delta.y = Math.sign(delta.y); // 1 pixel
+        delta.z = Math.sign(delta.z); // 1 pixel
         pt.add(delta, pt);
       });
     } else if ( insetPercentage ) {
