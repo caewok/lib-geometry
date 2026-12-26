@@ -413,8 +413,11 @@ export class TilePolygonsGeometry extends TileFullGeometry {
     const polys = this._polygons;
     if ( !polys ) return super.createShapes();
 
+    this.shapes.forEach(shape => shape.destroy());
+    this.shapes.length = 0;
+
     const elevationZ = this.elevationZ;
-    const polys3d = Polygons3d.fromPolygons(polys, elevationZ);
+    const polys3d = Polygons3d.fromPolygons(polys, { elevationZ });
     const opts = {
       center: this.constructor.tileCenter(this.placeableDocument),
       dims: this.constructor.tileDimensions(this.placeableDocument),
