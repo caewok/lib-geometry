@@ -1,7 +1,6 @@
 /* globals
 CONFIG,
 foundry,
-PIXI,
 */
 /* eslint no-unused-vars: ["error", { "argsIgnorePattern": "^_" }] */
 "use strict";
@@ -16,12 +15,9 @@ import { PlanarPolygonPrimitive } from "./ModelGeometricPrimitive.js";
 import { GEOMETRY_LIB_ID } from "../const.js";
 import { Point3d } from "../3d/Point3d.js";
 import { Segment } from "../Segment.js";
-import { Polygon3d, Polygons3d, Triangle3d } from "../3d/Polygon3d.js";
+import { Polygon3d, Polygons3d } from "../3d/Polygon3d.js";
 import { AABB3d } from "../3d/AABB3d.js";
 import { mix } from "../mixwith.js";
-
-// Tile alpha bounds
-import { Polygon3dVertices } from "../placeable_vertices/BasicVertices.js";
 
 import { GeometrySubclassMixin } from "./TokenGeometry.js";
 
@@ -463,32 +459,55 @@ export class TileTrianglesGeometry extends TileSubGeometry {
   }
 
   createShapes() {
-    const cache = this.pixelCache;
-    if ( !cache ) return super.createShapes();
-
+    if ( !this.pixelCache ) return super.createShapes();
     const polys = this._polygons;
-    if ( !polys ) return super.createShapes();
+    if ( !polys?.length ) return super.createShapes();
+
+    const tris = this.constructor._triangulate(polys, this.elevationZ);
+    if ( !tris.polygons.length ) return super.createShapes();
 
     this.shapes.forEach(shape => shape.destroy());
     this.shapes.length = 0;
 
-    // Convert the polygons to top and bottom faces.
-    // Then make these into triangles.
-    // Trickier than leaving as polygons but can dramatically cut down the number of polys
-    // for more complex shapes.
-    const elevationZ = this.elevationZ;
-    const { top } = Polygon3dVertices.polygonTopBottomFaces(polys, { topZ: elevationZ, bottomZ: elevationZ });
-
-    // Trim the UVs and Normals.
-    const topTrimmed = Polygon3dVertices.cutVertexData(top, { startingOffset: 3, deletionLength: 5, stride: 8 });
-
-    // Drop any triangles that are nearly collinear or have very small areas.
-    // Note: This works b/c the triangles all have z values of 0, which can be safely ignored.
-    const triTop = Triangle3d
-      .fromVertices(topTrimmed)
-      .filter(tri => !foundry.utils.orient2dFast(tri.a, tri.b, tri.c).almostEqual(0, 1e-06));
-    const shape = PlanarPolygonPrimitive.fromPolygon3d(`${this.placeableId}`, triTop);
+    const tileD = this.placeableDocument;
+    const shape = PlanarPolygonPrimitive.fromPolygon3d(this.placeableId, tris, {
+      center: this.constructor.tileCenter(tileD),
+      dims: this.constructor.tileDimensions(tileD),
+      angles: this.constructor.tileRotation(tileD),
+    });
+    tris.release(); // The prototype faces are transformed copies.
+    shape.direction = PlanarPolygonPrimitive.CULL_FACES.DOUBLE;
     this.shapes.push(shape);
+    this._updateTransforms(); // A texture-only update won't otherwise position the new shape.
+  }
+
+  /**
+   * Triangulate alpha-band polygons, keeping each solid with its own holes.
+   * @param {PIXI.Polygon[]} polys
+   * @param {number} elevationZ
+   * @returns {Polygons3d} One Triangle3d per entry
+   */
+  static _triangulate(polys, elevationZ) {
+    const holeIndices = new Set();
+    polys.forEach((poly, i) => { if ( !poly.isPositive ) holeIndices.add(i); });
+
+    const out = new Polygons3d();
+    for ( const island of Polygons3d.buildIslands(polys, holeIndices) ) {
+      const rings = [island.solidIndex, ...island.holeIndices]
+        .map(i => Polygon3d.fromPolygon(polys[i], { elevationZ }));
+      const source = Polygons3d.from3dPolygons(rings);
+
+      // Skip a solid that collapsed to a line or point when cleaned.
+      if ( rings[0].points.length > 2 ) {
+        for ( const tri of source.triangulate().polygons ) {
+          const area2 = foundry.utils.orient2dFast(tri.a, tri.b, tri.c);
+          if ( area2.almostEqual(0, 1e-06) ) tri.release();
+          else out.polygons.push(tri);
+        }
+      }
+      source.release();
+    }
+    return out;
   }
 
   _update() {

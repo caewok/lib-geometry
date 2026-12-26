@@ -165,7 +165,7 @@ export class PlanarPolygonPrimitive extends ModelGeometricPrimitive {
     const bottomZ = topZ - thickness;
     const opts = { topElevationFn: () => topZ, bottomElevationFn: () => bottomZ };
     let cutaways = polys.flatMap(poly => poly.toPolygon2d().cutaway(start, end, opts));
-    if ( cutaways.length > 2 ) cutaways = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths.fromPolygons(cutaways)
+    if ( cutaways.length > 1 ) cutaways = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths.fromPolygons(cutaways)
       .union()
       .clean()
       .toPolygons()
