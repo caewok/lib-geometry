@@ -582,12 +582,12 @@ export class HexagonCylinderPrimitive extends ExtrudedInstancePrimitive {
   static _instanceVO;
 
   /**
-   * Determine all top, bottom, and mid corners along with midpoints between for the
-   * hexagon cylinder.
-   * @returns {object}
+   * Calculate internal points for bottom, middle, and top elevations.
+   * @param {InternalPoints} ip       Object in which to store the points
+   * @returns {InternalPoints}
    */
-  getInternalPoints() {
-    return this.constructor.calculatePolygonCylinderInternalPoints(this.topFaces[0], this.bottomFaces[0]);
+  _generateInternalPoints(ip) {
+    return this.constructor.calculatePolygonCylinderInternalPoints(this.topFaces[0], this.bottomFaces[0], ip);
   }
 }
 
@@ -642,14 +642,14 @@ export class CylinderPrimitive extends ExtrudedInstancePrimitive {
   static _instanceVO;
 
   /**
-   * Determine all top, bottom, and mid corners along with midpoints between for the cylinder.
-   * Splits the circle into 8 points.
-   * @returns {object}
+   * Calculate internal points for bottom, middle, and top elevations.
+   * @param {InternalPoints} ip       Object in which to store the points
+   * @returns {InternalPoints}
    */
-  getInternalPoints() {
+  _generateInternalPoints(ip) {
     const top = this.topFaces[0].toPolygon3d({ density: 8 })
     const bottom = this.bottomFaces[0].toPolygon3d({ density: 8 })
-    return this.constructor.calculatePolygonCylinderInternalPoints(top, bottom);
+    return this.constructor.calculatePolygonCylinderInternalPoints(top, bottom, ip);
   }
 
   /**
@@ -725,30 +725,23 @@ export class SpherePrimitive extends InstancedGeometricPrimitive {
   }
 
   /**
-   * Determine all top, bottom, and mid corners along with midpoints between for the sphere.
+   * Calculate internal points for bottom, middle, and top elevations.
    * Uses a icosahedron (12 points) + center.
-   * @returns {object}
+   * @param {InternalPoints} ip       Object in which to store the points
+   * @returns {InternalPoints}
    */
-  getInternalPoints() {
-    const center = this.faces[0].center;
+  _generateInternalPoints(ip) {
+    ip.center = this.faces[0].center;
     const pts = this.faces[0].pointsLattice({ count: 12 }); // icosahedron
 
     // A somewhat arbitrary categorization of points.
-    return {
-      center,
-      top: {
-        corners: [pts[8], pts[10]],
-        mids: [pts[4], pts[6]],
-      },
-      middle: {
-        corners: [pts[0], pts[3]],
-        mids: [pts[1], pts[2]],
-      },
-      bottom: {
-        corners: [pts[9], pts[11]],
-        mids: [pts[5], pts[7]],
-      },
-    };
+    ip.top.corners = [pts[8], pts[10]];
+    ip.top.mids = [pts[4], pts[6]];
+    ip.middle.corners = [pts[0], pts[3]];
+    ip.middle.mids = [pts[1], pts[2]];
+    ip.bottom.corners = [pts[9], pts[11]];
+    ip.bottom.mids =  [pts[5], pts[7]];
+    return ip;
   }
 
   /**

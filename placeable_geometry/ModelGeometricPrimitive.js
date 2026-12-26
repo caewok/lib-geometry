@@ -364,12 +364,13 @@ export class ExtrudedPolygonPrimitive extends ModelGeometricPrimitive {
   // ----- NOTE: Queries ---- //
 
   /**
-   * Determine all top, bottom, and mid corners along with midpoints between for the
-   * hexagon cylinder.
-   * @returns {object}
+   * Determine all top, bottom, and mid corners along with midpoints for the
+   * bottom, middle, and top elevations.
+   * @param {InternalPoints} ip       Object in which to store the points
+   * @returns {InternalPoints}
    */
-  getInternalPoints() {
-    return this.constructor.calculatePolygonCylinderInternalPoints(this.topFaces[0], this.bottomFaces[0]);
+  _generateInternalPoints(ip) {
+    return this.constructor.calculatePolygonCylinderInternalPoints(this.topFaces[0], this.bottomFaces[0], ip);
   }
 
   /**

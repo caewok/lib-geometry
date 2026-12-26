@@ -975,13 +975,13 @@ export class GeometricPrimitive {
    * - @prop {Point3d} center
    * - @prop {object} top
    *    - @prop {Point3d[]} corners
-   *    - @prop {Point3d[]} sides
+   *    - @prop {Point3d[]} mids
    * - @prop {object} middle
    *    - @prop {Point3d[]} corners
-   *    - @prop {Point3d[]} sides
+   *    - @prop {Point3d[]} mids
    * - @prop {object} bottom
    *    - @prop {Point3d[]} corners
-   *    - @prop {Point3d[]} sides
+   *    - @prop {Point3d[]} mids
    */
   /** @typedef {InternalPoints} */
   #internalPoints = {};
@@ -1018,7 +1018,7 @@ export class GeometricPrimitive {
         Point3d.tmp.set(max.x, max.y, max.z),
         Point3d.tmp.set(max.x, min.y, max.z),
       ],
-      sides: [
+      mids: [
         Point3d.tmp.set(center.x, min.y, max.z),
         Point3d.tmp.set(center.x, max.y, max.z),
         Point3d.tmp.set(min.x, center.y, max.z),
@@ -1033,7 +1033,7 @@ export class GeometricPrimitive {
         Point3d.tmp.set(max.x, max.y, center.z),
         Point3d.tmp.set(max.x, min.y, center.z),
       ],
-      sides: [
+      mids: [
         Point3d.tmp.set(center.x, min.y, center.z),
         Point3d.tmp.set(center.x, max.y, center.z),
         Point3d.tmp.set(min.x, center.y, center.z),
@@ -1048,7 +1048,7 @@ export class GeometricPrimitive {
         Point3d.tmp.set(max.x, max.y, min.z),
         Point3d.tmp.set(max.x, min.y, min.z),
       ],
-      sides: [
+      mids: [
         Point3d.tmp.set(center.x, min.y, min.z),
         Point3d.tmp.set(center.x, max.y, min.z),
         Point3d.tmp.set(min.x, center.y, min.z),
@@ -1077,38 +1077,33 @@ export class GeometricPrimitive {
   /**
    * For given polygon top and bottom, return the internal points.
    */
-  static calculatePolygonCylinderInternalPoints(topFace, bottomFace) {
+  static calculatePolygonCylinderInternalPoints(topFace, bottomFace, ip = {}) {
     const topCenter = topFace.centroid;
     const bottomCenter = bottomFace.centroid;
     const n = topFace.points.length;
 
     // Calculate the middle points
-    const center = Point3d.midPoint(topCenter, bottomCenter);
-    const top = {
-      corners: topFace.points.map(pt => pt.clone()),
-      mids: this.calculateMidPoints(topFace.points),
-    };
-    const bottom = {
-      corners: bottomFace.points.map(pt => pt.clone()),
-      mids: this.calculateMidPoints(bottomFace.points),
-    };
+    ip.center = Point3d.midPoint(topCenter, bottomCenter);
+    ip.top ??= { corners: {}, mids: {} };
+    ip.bottom ??= { corners: {}, mids: {} };
+    ip.middle ??= { corners: {}, mids: {} };
+
+    ip.top.corners: topFace.points.map(pt => pt.clone());
+    ip.top.mids: this.calculateMidPoints(topFace.points);
+
+    ip.bottom.corners: bottomFace.points.map(pt => pt.clone());
+    ip.bottom.mids: this.calculateMidPoints(bottomFace.points);
 
     // Build the mid points from the top and bottom.
-    const middle = {
-      corners: new Array(n),
-      mids: new Array(n),
-    };
+    ip.middle.corners: new Array(n);
+    ip.middle.mids: new Array(n);
+
     for ( let i = 0; i < n; i += 1 ) {
       middle.corners[i] = Point3d.midPoint(top.corners[i], bottom.corners[i]);
       middle.mids[i] = Point3d.midPoint(top.mids[i], bottom.mids[i]);
     }
 
-    return {
-      center,
-      top,
-      middle,
-      bottom,
-    };
+    return ip;
   }
 
   /**
