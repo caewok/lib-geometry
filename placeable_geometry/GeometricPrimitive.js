@@ -635,12 +635,12 @@ export class GeometricPrimitive {
    * @param {object} [opts]                 Options passed to child classes
    * @returns {number|null} Z-value in pixel units or null if not within the shape.
    */
-  elevationAtCanvasLocation(canvasLoc, _opts) {
+  elevationAtCanvasLocation(canvasLoc, opts = {}) {
     // Default approach is to shoot a ray straight down.
     const topZ = 1e10;
     using rayOrigin = Point3d.tmp.set(canvasLoc.x, canvasLoc.y, topZ);
     using rayDirection = Point3d.tmp.set(0, 0, -1);
-    const t = this.rayIntersection(rayOrigin, rayDirection);
+    const t = this.rayIntersection(rayOrigin, rayDirection, { ...opts, maxT: Infinity });
     if ( t === null ) return null;
 
     // Moving straight down, so z is just the starting z minus t.

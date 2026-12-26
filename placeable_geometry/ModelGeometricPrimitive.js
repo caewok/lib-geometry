@@ -285,7 +285,9 @@ export class ExtrudedPolygonPrimitive extends ModelGeometricPrimitive {
     // Shoot ray straight down; test only top faces.
     using rayOrigin = Point3d.tmp.set(canvasLoc.x, canvasLoc.y, 1e10);
     using rayDirection = Point3d.tmp.set(0, 0, -1);
-    const ix = this.rayIntersection(rayOrigin, rayDirection, { faces: this.topFaces });
+    const t = this.rayIntersection(rayOrigin, rayDirection, { faces: this.topFaces });
+    using ix = Point3d.tmp;
+    rayOrigin.add(rayDirection.multiplyScalar(t, ix), ix);
     return ix ? ix.z : null;
   }
 
