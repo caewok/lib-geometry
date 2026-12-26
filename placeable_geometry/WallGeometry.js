@@ -67,6 +67,8 @@ export class WallGeometry extends PlaceableGeometry {
     // ["levels", "level"],
   ]);
 
+  get wall() { return this.placeableDocument.object; }
+
   // ----- NOTE: Wall Segments ----- //
 
   get edge() {
@@ -75,7 +77,7 @@ export class WallGeometry extends PlaceableGeometry {
       const wallD = this.placeableDocument;
       let { c, id, light, sight, sound, move, dir: direction, threshold } = wallD;
       if ( wallD.isOpen ) light = sight = sound = move = CONST.WALL_SENSE_TYPES.NONE;
-      const dpx = this.scene.dimensions.distancePixels;
+      const dpx = canvas.scene.dimensions.distancePixels;
       return new foundry.canvas.geometry.edges.Edge({ x: c[0], y: c[1] }, { x: c[2], y: c[3] }, {
         id: `wall.${id}`,
         type: "wall",
