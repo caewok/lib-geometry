@@ -418,7 +418,9 @@ export class RegionGeometry extends PlaceableGeometry {
 
       default: { /* eslint-disable-line no-fallthrough */
         const opts = this._shapeDimensions(regionShape);
-        out = ExtrudedPolygonPrimitive.fromPolygon(id, this.regionShapePolygons(regionShape)[0], opts);
+        const polys = this.regionShapePolygons(regionShape);
+        if ( polys.length > 1 || !polys.length ) console.warn("RegionGeometry|More polygons than expected");
+        out = ExtrudedPolygonPrimitive.fromPolygon(id, polys[0], opts);
         break;
       }
     }
