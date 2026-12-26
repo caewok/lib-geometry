@@ -33,18 +33,6 @@ export class ConePrimitive extends ExtrudedPolygonPrimitive {
   /** @type {number<degrees>} */
   angle = 0; // Angle of the cone at the apex.
 
-  /**
-   * Get the 2d polygon canvas representation of this shape, usually based on the bottom shape.
-   * Assumes no rotation around the x or y axis.
-   * @returns {PIXI.Polygon}
-   */
-  toPIXIShape() {
-    const polys2d = this.children.map(child => child.toPIXIShape());
-    if ( polys2d.length === 1 ) return polys2d[0];
-    const ClipperPaths = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths;
-    return ClipperPaths.unionPolygons(polys2d);
-  }
-
   // ----- NOTE: Static factory methods ----- //
 
   /**
