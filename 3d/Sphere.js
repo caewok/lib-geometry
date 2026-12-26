@@ -75,7 +75,10 @@ export class Sphere {
     this.#radiusSquared = 0;
   }
 
-  invertRole() { this.isHole = !this.isHole; }
+  points() { return [this.center.clone()]; }
+
+
+  invertRole() { this.isHole = !this.isHole; return this; }
 
   transform(M) {
     const out = this.clone();
