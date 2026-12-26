@@ -281,7 +281,7 @@ export class ExtrudedPolygonPrimitive extends ModelGeometricPrimitive {
    * @param {object} [opts]                 Options passed to child classes
    * @returns {number|null} Z-value in pixel units or null if not within the shape.
    */
-  elevationAtCanvasLocation(canvasLoc, opts) {
+  elevationAtCanvasLocation(canvasLoc, _opts) {
     // Shoot ray straight down; test only top faces.
     using rayOrigin = Point3d.tmp.set(canvasLoc.x, canvasLoc.y, 1e10);
     using rayDirection = Point3d.tmp.set(0, 0, -1);
@@ -479,7 +479,15 @@ export class ExtrudedPolygonPrimitiveWithHoles extends ExtrudedPolygonPrimitive 
     if ( !this.aabb.overlapsSegment(start, end, ["x", "y"]) ) return [];
 
     // Construct the 2d cutaway polygons, accounting for holes.
-    const { topFace, bottomFace } = this;
+    const { topFaces, bottomFaces } = this;
+    if ( !(topFaces.length && bottomFaces.length) ) {
+      console.warn(`${this.constructor.name}|Top or bottom faces not defined`, { topFaces, bottomFaces });
+      return [];
+    }
+    if ( topFaces.length > 1 || bottomFaces.length > 1 ) console.warn(`${this.constructor.name}|Top or bottom faces unexpectedly more than 1`, { topFaces, bottomFaces });
+    const topFace = topFaces[0];
+    const bottomFace = bottomFaces[0];
+
     if ( !bottomFace.polygons ) return super.verticalSlice(start, end, { topZ, bottomZ });
 
     // Determine top and bottom elevations.
