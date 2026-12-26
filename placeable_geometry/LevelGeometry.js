@@ -120,7 +120,7 @@ const LevelCalculationsMixin = superclass => class extends superclass {
     const placeableD = this.placeableDocument;
     if ( !canvas.scene.levels.has(levelId) ) return !levelId;
     if ( placeableD.id === levelId ) return true;
-    return !placeableD.visibility.levels.has(levelId);
+    return placeableD.visibility.levels.has(levelId);
   }
 
   // ----- NOTE: Scene texture characteristics ----- //
