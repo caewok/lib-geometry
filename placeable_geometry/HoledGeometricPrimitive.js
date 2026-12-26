@@ -257,9 +257,10 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
       if ( !polys.length ) continue;
 
       // Construct 3d polygons.
+      const elevationZ = solid.points[0].z || 0; // TODO: Do we need to average out more than one point?
       const poly3d = polys.length === 1
-        ? Polygon3d.fromPIXIShape(polys[0])
-        : Polygons3d.fromPIXIShapes(polys, { holeIndices: polys.map(poly => !poly.isPositive) })
+        ? Polygon3d.fromPIXIShape(polys[0], { elevationZ })
+        : Polygons3d.fromPIXIShapes(polys, { holeIndices: polys.map(poly => !poly.isPositive), elevationZ })
       shapes.push(poly3d);
     }
 
