@@ -240,7 +240,7 @@ export class TileSubGeometry extends mix(PlaceableGeometry).with(TileDocumentCal
     if ( !(alphaThreshold && pixelCache) ) return t;
 
     // Threshold test at the intersection point.
-    const pxThreshold = 255 * this.alphaThreshold;
+    const pxThreshold = 255 * (alphaThreshold ?? this.alphaThreshold);
     using projPt = Point3d.tmp;
     rayOrigin.add(rayDirection.multiplyScalar(t, projPt), projPt);
     const px = pixelCache.pixelAtCanvas(projPt.x, projPt.y);
