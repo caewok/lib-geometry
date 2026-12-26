@@ -790,7 +790,7 @@ export class SpherePrimitive extends InstancedGeometricPrimitive {
 
     const cutaway = CutawayPolygon.fromCutawayPoints(circle.toPolygon().points, start, end);
     // Reverse orientation if the shape is a hole.
-    if ( cutaway.isPositive ^ !this.isHole ) cutaway.reverseOrientation();
+    if ( cutaway.isPositive ^ this.isHole ) cutaway.reverseOrientation();
     return [cutaway];
   }
 
