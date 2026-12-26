@@ -554,10 +554,12 @@ export class RegionGeometry extends PlaceableGeometry {
     if ( shape.isHole ^ regionShape.hole ) shape.reverseOrientation();
 
     if ( regionShape.type === "ring" ) {
+
+
       const regionD = this.placeableDocument;
       const restricted = this.constructor.shapeIsGridConstrained(regionShape)
         || this.constructor.shapeIsWallRestricted(regionShape, regionD);
-      if ( restricted ) opts = opts.outer;
+      if ( restricted || !opts.inner ) opts = opts.outer;
       else {
         shape.solid.setPosition(opts.outer.center);
         shape.solid.setRotation(opts.outer.angles);
@@ -666,8 +668,12 @@ export class RegionGeometry extends PlaceableGeometry {
 
       case "ring": {
         const outerRadius = regionShape.radius + regionShape.outerWidth;
-        const innerRadius = regionShape.radius;
+        const innerRadius = regionShape.radius - regionShape.innerWidth;
         dims.set(outerRadius * 2, outerRadius * 2, zHeight);
+        if ( innerRadius.almostLessThan(0) ) return {
+          outer: { center, angles, dims, anchors, topZ, bottomZ },
+          inner: null,
+        }
         return {
           outer: { center, angles, dims, anchors, topZ, bottomZ },
           inner: { center, angles, dims: dims.clone().set(innerRadius * 2, innerRadius * 2, zHeight), anchors, topZ, bottomZ },
