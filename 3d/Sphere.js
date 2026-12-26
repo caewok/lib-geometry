@@ -116,7 +116,7 @@ export class Sphere {
     const { center, radius } = this;
     this.#aabb.min.set(center.x - radius, center.y - radius, center.z - radius);
     this.#aabb.max.set(center.x + radius, center.y + radius, center.z + radius);
-    return this.aabb;
+    return this.#aabb;
   }
 
   clone(out) {
