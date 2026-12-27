@@ -189,5 +189,8 @@ export function registerTests(quench) {
         poly.release();
       });
     });
-  });
+
+  },
+  { displayName: "libGeometry: Geometric Primitives" },
+  );
 }

@@ -253,8 +253,11 @@ describe("3D Geometry Intersections", () => {
       ]);
     });
   });
-});
 
 }); // registerBatch
+
+},
+{ displayName: "libGeometry: Polygon3d" },
+);
 
 } // registerTests

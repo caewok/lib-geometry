@@ -146,5 +146,5 @@ export function registerTests(quench) {
       });
     });
   });
-  }, { displayName: "Point3d" });
+  }, { displayName: "libGeometry: Point3d" });
 }

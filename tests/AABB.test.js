@@ -233,7 +233,7 @@ describe('AABB3d.overlapsCircle3d', () => {
   // Helper function to create a circle in 3D space
   function createCircle3d(centerX, centerY, centerZ, radius, normal = new Point3d(0, 0, 1)) {
     const center = new Point3d(centerX, centerY, centerZ);
-    const out = Circle3d.fromCenterPoint(center, radius);
+    const out = Circle3d.fromCenterPoint(center, { radius });
     out.plane = new Plane(center, normal);
     return out;
   }
@@ -328,6 +328,11 @@ describe('AABB3d.overlapsCircle3d', () => {
     const circle = createCircle3d(12, 12, 10, 3);
 
     expect(aabb.overlapsCircle3d(circle)).to.be.true;
+  });
+
+  it('should return false for a circle in a parallel plane above the AABB', () => {
+    const aabb = createAABB(0, 0, 0, 10, 10, 10);
+    expect(aabb.overlapsCircle3d(createCircle3d(5, 5, 15, 3))).to.be.false;
   });
 });
 

@@ -103,6 +103,6 @@ describe("Ellipse3d#transform", () => {
       expect(transformed.constructor.name).to.equal("Circle3d");
     });
   });
-}, { displayName: "Ellipse3d Tests" });
+}, { displayName: "libGeometry: Ellipse3d" });
 
 }

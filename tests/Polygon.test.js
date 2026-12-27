@@ -280,6 +280,6 @@ describe("PIXI.Polygon Extensions", () => {
     });
   });
 });
-}, { displayName: "PIXI Polygon Extension Tests" });
+}, { displayName: "libGeometry: PIXI Polygon Extensions" });
 
 }
