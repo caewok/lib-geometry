@@ -179,8 +179,10 @@ export class TileSubGeometry extends mix(PlaceableGeometry).with(TileDocumentCal
     this.shapes.push(shape);
   }
 
+  _cacheReady;
+
   initialize() {
-    this.constructor.cacheManager.cacheDocument(this.placeableDocument); // Async.
+    this._cacheReady = this.constructor.cacheManager.cacheDocument(this.placeableDocument); // Async.
     super.initialize();
   }
 
@@ -297,38 +299,50 @@ export class TileBoundingRectGeometry extends TileSubGeometry {
     this._setShape(new QuadPrimitive(this.placeableId));
   }
 
+  initialize() {
+    super.initialize();
+    this._syncWhenCached();
+  }
+
+  async _syncWhenCached() {
+    await this._cacheReady;
+    if ( this.shape?.modelMatrix ) this.syncTransforms(); // Skip if destroyed while loading.
+  }
+
+  _updateTransforms() {
+    const cache = this.pixelCache;
+    const threshold = this.alphaThreshold;
+
+    // No cache yet, or nothing opaque: use the full tile.
+    if ( !cache?.getThresholdLocalBoundingBox(threshold).width ) return super._updateTransforms();
+
+    const box = cache.getThresholdCanvasBoundingBox(threshold);
+    let x, y, width, height;
+    let rotation = 0;
+    if ( box.is("PIXI.Rectangle") ) {
+      ({ width, height } = box);
+      x = box.x + (width / 2);
+      y = box.y + (height / 2);
+    } else {
+      const [ax, ay, bx, by, cx, cy] = box.points; // TL, TR, BR
+      x = (ax + cx) / 2;
+      y = (ay + cy) / 2;
+      width = Math.hypot(bx - ax, by - ay);
+      height = Math.hypot(cx - bx, cy - by);
+      rotation = Math.atan2(by - ay, bx - ax);
+    }
+    this.shape.setPosition({ x, y, z: this.elevationZ });
+    this.shape.setRotation(Point3d.tmp.set(0, 0, rotation));
+    this.shape.setScale(Point3d.tmp.set(width, height, 1));
+  }
+
   _update(opts) {
-    if ( this.activeUpdates.has("texture") ) this.createShapes();
-
-    const rectOrPoly = this._boundingRect;
-
-    if ( this.activeUpdates.has("position") ) {
-      const ctr = rectOrPoly.center;
-      this.shape.setPosition({ x: ctr.x, y: ctr.y, z: this.elevationZ });
+    const flags = this.activeUpdates;
+    if ( ["position", "rotation", "scale", "texture"].some(f => flags.has(f)) ) this._updateTransforms();
+    if ( flags.has("texture") ) {
+      this._cacheReady = this.constructor.cacheManager.cacheDocument(this.placeableDocument);
+      this._syncWhenCached();
     }
-
-    if ( this.activeUpdates.has("rotation") || this.activeUpdates.has("scale") ) {
-      using dims = Point3d.tmp;
-      using angles = Point3d.tmp;
-
-      if ( rectOrPoly.is("PIXI.Rectangle") ) {
-        angles.set(0, 0, 0);
-        dims.set(rectOrPoly.width, rectOrPoly.height, 1)
-      } else {
-        // Determine the rotation angle of the box.
-        const iter = rectOrPoly.iteratePoints();
-        const a = iter.next().value;
-        const b = iter.next().value;
-        const c = iter.next().value;
-        using s0 = new Segment(a, b);
-        using s1 = new Segment(b, c);
-        angles.set(0, 0, s0.angleXY );
-        dims.set(s0.length, s1.length, 1 );
-      }
-      this.shape.setRotation(angles);
-      this.shape.setScale(dims);
-    }
-
     PlaceableGeometry.prototype._update.call(this, opts); // Skip super._update.
   }
 }
