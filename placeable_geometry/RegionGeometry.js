@@ -190,6 +190,7 @@ export class RegionGeometry extends PlaceableGeometry {
    * Create base shapes from region shapes.
    */
   _createBaseShapes() {
+    this._destroyDerivedShapes(); // Before the old base shapes are destroyed.
     const regionShapes = this.regionShapes;
     const baseShapes = this.baseShapes;
 
@@ -226,124 +227,65 @@ export class RegionGeometry extends PlaceableGeometry {
    * Create shapes from the base shapes, accounting for holes.
    */
   _createShapesFromBaseShapes() {
+    this._destroyDerivedShapes();
     const regionShapes = this.regionShapes;
-    const baseShapes = this.baseShapes;
-    const shapes = this.shapes;
+    const base = this.baseShapes;
+    const prints = regionShapes.map(s => this._footprint(s));
+    const touches = (a, b) => a.some(p => p.isPositive
+      && b.some(q => q.isPositive && (p.overlaps(q) || p.envelops(q))));
 
-    // Clear the old shapes, keeping HolePrimitives. Don't destroy shapes b/c either a reused base shape or a HolePrimitive.
-    const oldShapes = new Set();
-    for ( const shape of shapes ) {
-      if ( shape.is("HoledPrimitive") ) oldShapes.add(shape);
-    }
-    shapes.length = 0;
+    // For each solid, the later holes that touch it.
+    const cuts = regionShapes.map((s, i) => s.hole ? [] : regionShapes
+      .map((h, j) => j)
+      .filter(j => j > i && regionShapes[j].hole && touches(prints[i], prints[j])));
+    const uses = new Map();
+    cuts.flat().forEach(j => uses.set(j, (uses.get(j) ?? 0) + 1));
 
-    // If no holes, we can just use the base shapes as the final primitive shapes.
-    const hasHoles = regionShapes.some(shape => shape.hole);
-    const numBaseShapes = this.baseShapes.length;
-    if ( !hasHoles ) {
-      shapes.length = numBaseShapes;
-      for ( let i = 0; i < numBaseShapes; i += 1 ) shapes[i] = baseShapes[i];
-      oldShapes.forEach(oldShape => oldShape.destroy(false));
-      return;
-    }
+    regionShapes.forEach((s, i) => {
+      if ( s.hole ) return;
+      const holes = cuts[i];
+      if ( !holes.length ) return this.shapes.push(base[i]);
 
-    // For each solid shape, combine with any overlapping holes.
-    // (Contained holes are handled using islands, below.)
-    const { pixiShapes, combinedBaseShapes } = this.#processOverlappingHoles();
+      // Keep the parametric primitives only for simple, separate, fully enclosed holes.
+      const simple = prints[i].length === 1 && holes.every(j => uses.get(j) === 1 // A child has one parent.
+        && prints[j].length === 1
+        && prints[i][0].envelops(prints[j][0])
+        && holes.every(k => k === j || !touches(prints[j], prints[k])));
 
-    // Now figure out which region shape holes correspond to which solid islands to build the actual shapes.
-    // Get the 2d shape for each base shape. Need the model shape.
-    const holeIndices = new Set(combinedBaseShapes.map((shape, idx) => shape.isHole ? idx : -1));
-    // holeIndices.delete(-1); // Can skip this because buildIslands will ignore it.
-    const islands = Polygons3d.buildIslands(pixiShapes, holeIndices);
-
-    // Actual shapes use HoledPrimitive to combine with holes, linking to the base geometric shapes.
-    // Build a shape for each island: either the primitive or a combined.
-    for ( const island of islands ) {
-      let shape;
-      const solid = combinedBaseShapes[island.solidIndex];
-      if ( island.holeIndices.length ) {
-        for ( const match of oldShapes ) {
-          if ( match.solid === solid ) { oldShapes.delete(match); break; }
-        }
-        const id = `${this._shapeId(island.solidIndex)}_island`;
-
-        // For either the new or existing primitive, update the solid and holes.
-        shape ??= new HoledPrimitive(id)
-        shape.replaceSolid(solid);
-        const holes = island.holeIndices.map(idx => baseShapes[idx]);
-        holes.forEach(hole => { if ( hole ) shape.addHole(hole); });
-
-      } else shape = solid;
-      shapes.push(shape)
-    }
-    oldShapes.forEach(oldShape => oldShape.destroy(false));
+      if ( simple ) this.shapes.push(new HoledPrimitive(`${this._shapeId(i)}_island`, base[i], holes.map(j => base[j])));
+      else this.shapes.push(...this._cutShapes(i, prints[i], holes.map(j => prints[j])));
+    });
+    // With no holes, this leaves shapes equal to the base shapes.
   }
 
-  /**
-   * For each solid shape, determine if one or more holes overlap but are not contained by it.
-   * Combine these using Clipper to form 1+ solid polygons.
-   * Track index to reuse base shapes where possible.
-   * Contained holes handled separately, using islands.
-   * @returns {object}
-   *   - @prop {(PIXI.Polygon|PIXI.Ellipse|PIXI.Circle|PIXI.Circle)[]} pixiShapes       2d polygons: 1 for each base shape + any extra solids or holes
-   *   - @prop {GeometricPrimitive[]} combinedBaseShapes                                Either original base shapes or newly combined extruded polygons
-   */
-  #processOverlappingHoles() {
-    const baseShapes = this.baseShapes;
-    const numBaseShapes = this.baseShapes.length;
-    const pixiShapes = baseShapes.map(shape => shape.toPIXIShape());
-    const overlappingHoleIndices = Array.from({ length: numBaseShapes }, () => []);
-    for ( let i = 0; i < numBaseShapes; i += 1 ) {
-      if ( baseShapes[i].isHole ) continue;
-      const solid = pixiShapes[i];
-      for ( let j = 0; j < numBaseShapes; j += 1 ) {
-        if ( !baseShapes[j].isHole ) continue;
-        const hole = pixiShapes[j];
-        if ( solid.overlaps(hole) && !solid.envelops(hole) ) overlappingHoleIndices[i].push(j);
-      }
-    }
-
-    // For each solid with overlapping holes, create new solids and holes.
-    const combinedBaseShapes = [];
-    const polys2d = pixiShapes.map(shape2d => shape2d.toPolygon());
-    for ( let i = 0; i < numBaseShapes; i += 1 ) {
-      // Non-polygon PIXI shapes do not have isPositive/hole property, so add after conversion to 2d polygon.
-      if ( polys2d[i].isPositive ^ !baseShapes[i].isHole ) polys2d[i].reverseOrientation();
-    }
-
-    for ( let i = 0; i < numBaseShapes; i += 1 ) {
-      combinedBaseShapes[i] = baseShapes[i];
-      const holeIndices = overlappingHoleIndices[i];
-      if ( !holeIndices.length ) continue;
-
-      // Combine the solid with its holes.
-      const solid = polys2d[i];
-      const combinedPolys = this.#subtractHoles([solid.toPolygon()], holeIndices.map(idx => polys2d[idx]));
-
-      // Sort by solid, then area. The largest solid is the primary for this shape.
-      combinedPolys.sort((a, b) => (a.isPositive - b.isPositive) || (a.area - b.area));
-      pixiShapes[i] = combinedPolys[0];
-      pixiShapes.push(...combinedPolys.slice(1));
-      let solids = [];
-      let holes = [];
-      combinedPolys.forEach(poly => poly.isPositive ? solids.push(poly) : holes.push(poly));
-      const hasHoles = holes.length;
-
-      // The first solid (island) replaces the base shape at that index.
-      if ( solids.length ) combinedBaseShapes[i] = hasHoles
-          ? ExtrudedPolygonPrimitiveWithHoles.fromPolygon(`${baseShapes[i].id}_combined_holes`, solids[0], holes)
-            : ExtrudedPolygonPrimitive.fromPolygon(`${baseShapes[i].id}_combined`, solids[0]);
-
-      // Additional solids (islands) are added at the end.
-      for ( let j = 1, n = solids.length; j < n; j += 1 ) {
-        combinedBaseShapes.push(hasHoles
-          ? ExtrudedPolygonPrimitiveWithHoles.fromPolygon(`${baseShapes[i].id}_combined_holes`, solids[j], holes)
-            : ExtrudedPolygonPrimitive.fromPolygon(`${baseShapes[i].id}_combined`, solids[j]));
-      }
-    }
-    return { pixiShapes, combinedBaseShapes };
+  /** The 2d rings a region shape covers, including any wall restriction. */
+  _footprint(regionShape) {
+    const polys = this.regionShapePolygons(regionShape);
+    const regionD = this.placeableDocument;
+    if ( !this.constructor.shapeIsWallRestricted(regionShape, regionD) ) return polys;
+    const constraints = regionD._shapeConstraints.map(arr => new PIXI.Polygon(arr));
+    return this.#intersectConstraints(polys, constraints);
   }
+
+  _cutShapes(i, solid, holeSets) {
+    const Paths = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths;
+    let paths = Paths.fromPolygons(solid);
+    for ( const hole of holeSets ) paths = Paths.fromPolygons(hole).diffPaths(paths); // paths - hole
+    const rings = paths.clean().toPolygons();
+
+    const holeIndices = new Set();
+    rings.forEach((p, k) => { if ( !p.isPositive ) holeIndices.add(k); });
+    const opts = this.elevationZ; // No transform options, so faces stay in canvas coordinates.
+    const make = (k, id) => ExtrudedPolygonPrimitive.fromPolygon(id, rings[k].clone(), { ...opts });
+
+    return Polygons3d.buildIslands(rings, holeIndices).map((island, n) => {
+      const id = `${this._shapeId(i)}_cut${n}`;
+      if ( !island.holeIndices.length ) return make(island.solidIndex, id);
+      return new HoledPrimitive(id, make(island.solidIndex, `${id}_solid`),
+        island.holeIndices.map(k => make(k, `${id}_hole${k}`)));
+    });
+  }
+
 
   /**
    * Use the region shape polygons along with wall constraints to create the base shape for a region shape.
@@ -442,24 +384,6 @@ export class RegionGeometry extends PlaceableGeometry {
     return polyPaths.clean().toPolygons();
   }
 
-  /**
-   * Subtract hole polygons from solid polygons using Clipper.
-   * @param {PIXI.Polygon|PIXI.Circle|PIXI.Ellipse[]} solids
-   * @param {PIXI.Polygon|PIXI.Circle|PIXI.Ellipse[]} holes
-   * @returns {PIXI.Polygon[]} Object containing solid and hole polygons.
-   */
-  #subtractHoles(solids, holes) {
-    // Only required if a solid overlaps but does not envelop a hole.
-    // Calculate boolean difference (solid - hole).
-    const ClipperPaths = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths;
-    const solidPaths = ClipperPaths.fromPolygons(solids);
-    const holePaths = ClipperPaths.fromPolygons(holes);
-    return holePaths
-      .diffPaths(solidPaths)
-      .clean()
-      .toPolygons();
-  }
-
   // ----- NOTE: Shape Updating -----
 
   _update() {
@@ -488,11 +412,9 @@ export class RegionGeometry extends PlaceableGeometry {
     const base = new Set(this.baseShapes);
     for ( const shape of this.shapes ) {
       if ( base.has(shape) ) continue;
-      if ( shape.is("HoledPrimitive") ) {
-        const { solid } = shape;
-        shape.destroy(false); // Detaches the children without destroying them.
-        if ( solid && !base.has(solid) ) solid.destroy();
-      } else shape.destroy();
+      const kids = [...(shape.children ?? [])];
+      shape.destroy(false);
+      kids.filter(k => !base.has(k)).forEach(k => k.destroy());
     }
     this.shapes.length = 0;
   }

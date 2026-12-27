@@ -470,6 +470,7 @@ export class ClipperPaths {
 
   /**
    * Using other as a subject, take the difference of this ClipperPaths.
+   * other - this.
    * @param {ClipperPaths} other
    * @returns {ClipperPaths}
    */
