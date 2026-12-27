@@ -717,12 +717,49 @@ export class SpherePrimitive extends InstancedGeometricPrimitive {
 
   static generateInstanceVertices() {
     const vo = new VertexObject();
-    const pts = this.prototypeFaces[0].pointsLattice(10 / canvas.grid.size);
-    const tris = Sphere.triangulate(pts)
-    vo.vertices = tris.toVertices({ addNormals: true });
+    vo.vertices = SphereVertices.calculateSphericalVertices({ density: 200 }); // xyz + normal
     vo.hasNormals = true;
     vo.hasUVs = false;
     vo.condense(vo);
+    return vo;
+  }
+
+  static flipWinding(indices) {
+    for ( let i = 0; i < indices.length; i += 3 ) {
+      [indices[i], indices[i + 2]] = [indices[i + 2], indices[i]];
+    }
+  }
+
+  static _generateReversedVO() {
+    const vo = this.generateInstanceVertices();
+    this.flipWinding(vo.indices);
+    const v = vo.vertices;
+    for ( let i = 0; i < v.length; i += 6 ) {
+      for ( let j = 3; j < 6; j += 1 ) v[i + j] *= -1; // Point normals inward.
+    }
+    return vo;
+  }
+
+  // The base version reads face.points, which Sphere doesn't provide as an array.
+  _generateModelVertices(vo) {
+    this.modelVerticesVersion += 1;
+    const src = this.instanceVO; // Already reversed if needed.
+    const M = this.worldMatrix;
+    const N = M.invert().transpose(); // For normals under non-uniform scale.
+    const v = src.vertices.slice();
+    using p = Point3d.tmp;
+    for ( let i = 0; i < v.length; i += 6 ) {
+      p.set(v[i], v[i + 1], v[i + 2]);
+      M.multiplyPoint3d(p, p);
+      v.set([p.x, p.y, p.z], i);
+      p.set(v[i + 3], v[i + 4], v[i + 5]);
+      N.multiplyPoint3d(p, p, 0);
+      p.normalize(p);
+      v.set([p.x, p.y, p.z], i + 3);
+    }
+    const indices = src.indices.slice();
+    if ( Polygon3d.isMirroringTransform(M) ) this.constructor.flipWinding(indices);
+    Object.assign(vo, { vertices: v, indices, hasNormals: true, hasUVs: false });
     return vo;
   }
 
@@ -733,16 +770,16 @@ export class SpherePrimitive extends InstancedGeometricPrimitive {
    * @returns {InternalPoints}
    */
   _generateInternalPoints(ip) {
-    ip.center = this.faces[0].center;
-    const pts = this.faces[0].pointsLattice({ count: 12 }); // icosahedron
-
-    // A somewhat arbitrary categorization of points.
+    const M = this.worldMatrix;
+    const proto = this.prototypeFaces[0];
+    ip.center = M.multiplyPoint3d(proto.center, new Point3d());
+    const pts = proto.pointsLattice({ count: 12 }).map(pt => M.multiplyPoint3d(pt, pt));
     ip.top.corners = [pts[8], pts[10]];
     ip.top.mids = [pts[4], pts[6]];
     ip.middle.corners = [pts[0], pts[3]];
     ip.middle.mids = [pts[1], pts[2]];
     ip.bottom.corners = [pts[9], pts[11]];
-    ip.bottom.mids =  [pts[5], pts[7]];
+    ip.bottom.mids = [pts[5], pts[7]];
     return ip;
   }
 
@@ -777,6 +814,8 @@ export class SpherePrimitive extends InstancedGeometricPrimitive {
 
   /**
    * Slice this 3d shape with a vertical plane, returning 2d cross-section(s).
+   * A vertical plane always cuts an ellipsoid in an ellipse. Solve for it exactly,
+   * for any rotation and scale.
    * @param {PIXI.Point} start     Starting point of the slice on the XY plane
    * @param {PIXI.Point} end        Ending point of the slice on the XY plane
    * @returns {CutawayPolygon[]}
@@ -785,41 +824,40 @@ export class SpherePrimitive extends InstancedGeometricPrimitive {
     if ( start.almostEqual(end) ) return [];
     if ( !this.aabb.overlapsSegment(start, end, ["x", "y"]) ) return [];
 
-    // If this object is rotated such that the top face is not parallel to XY, cutawayBasicShape will fail.
-    const rot = this.modelMatrix.rotation;
-    if ( rot.x || rot.y ) return super.verticalSlice(start, end);
+    using dir = PIXI.Point.tmp;
+    end.subtract(start, dir).normalize(dir);
 
-    const { center, radius } = this.faces[0];
-    using dirXY = PIXI.Point.tmp;
-    end.subtract(start, dirXY).normalize(dirXY);
+    // The slice plane is start + u*dir + z*up. Move it into prototype space.
+    const toLocal = this.worldMatrix.invert();
+    using o = toLocal.multiplyPoint3d(Point3d.tmp.set(start.x, start.y, 0));
+    using du = toLocal.multiplyPoint3d(Point3d.tmp.set(dir.x, dir.y, 0), Point3d.tmp, 0);
+    using dz = toLocal.multiplyPoint3d(Point3d.tmp.set(0, 0, 1), Point3d.tmp, 0);
+    const { center, radiusSquared } = this.prototypeFaces[0];
+    using w = o.subtract(center);
 
-    // Define the normal of the vertical slicing plane.
-    const normalXY = PIXI.Point.tmp.set(-dirXY.y, dirXY.x);
+    // Solve |w + u*du + z*dz|^2 = r^2 for (u, z).
+    const a = du.dot(du);
+    const h = du.dot(dz);
+    const c = dz.dot(dz);
+    const bu = w.dot(du);
+    const bz = w.dot(dz);
+    const det = (a * c) - (h * h);
+    const u0 = ((h * bz) - (c * bu)) / det;
+    const z0 = ((h * bu) - (a * bz)) / det;
+    const K = radiusSquared - w.dot(w) - ((bu * u0) + (bz * z0));
+    if ( !(K > 0) ) return []; // Miss or graze.
 
-    // Calculate the perpendicular distance from the sphere's center to the plane.
-    using delta = PIXI.Point.tmp;
-    center.to2d(delta).subtract(start, delta);
-    const distToPlane = Math.abs(delta.dot(normalXY));
+    const n = 48;
+    const pts = [];
+    for ( let i = 0; i < n; i += 1 ) {
+      const theta = (2 * Math.PI * i) / n;
+      const z = Math.sqrt((K * a) / det) * Math.sin(theta);
+      const u = (Math.sqrt(K / a) * Math.cos(theta)) - ((h / a) * z);
+      pts.push(u0 + u, z0 + z);
+    }
 
-    // Check for intersection
-    if ( distToPlane > radius ) return []; // Plane misses sphere entirely.
-
-    // Calculate the radius of the resulting 2d circle.
-    // Use Math.max to prevent NaN due to minor floating point inaccuracies if distToPlane === radius.
-    const circleRadius = Math.sqrt(Math.max(0, (radius ** 2)- (distToPlane ** 2)));
-    if ( circleRadius.almostEqual(0) ) return [];
-
-    // Calculate the center of the 2d circle mapped to the plane's coordinate system.
-    const distAlongPlane = delta.dot(dirXY);
-    using circleCenter = PIXI.Point.tmp.set(distAlongPlane, center.z);
-
-    // Convert to cutaway.
-    // TODO: Add CutawayCircle and CutawayEllipse classes
-    const circle = new PIXI.Circle(circleCenter.x, circleCenter.y, circleRadius);
-
-    const cutaway = CutawayPolygon.fromCutawayPoints(circle.toPolygon().points, start, end);
-    // Reverse orientation if the shape is a hole.
-    if ( cutaway.isPositive ^ this.isHole ) cutaway.reverseOrientation();
+    const cutaway = CutawayPolygon.fromCutawayPoints(pts, start, end);
+    if ( cutaway.isPositive ^ this.isHole ) cutaway.reverseOrientation(); // Also fixes #9.
     return [cutaway];
   }
 

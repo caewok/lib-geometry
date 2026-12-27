@@ -70,7 +70,7 @@ export class Sphere {
   }
 
   release() {
-    this.center.release():
+    this.center.release();
     this.#radius = 0;
     this.#radiusSquared = 0;
   }

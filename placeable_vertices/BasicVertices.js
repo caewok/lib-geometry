@@ -1468,11 +1468,37 @@ export class SphereVertices extends BasicVertices {
   static _cacheType(type = this.defaultDensity) { return super._cacheType(type); }
 
   static _getUnitVertices(density = this.defaultDensity) {
-    const vertices = this.calculateSphericalVertices({ density })
-    const verticesNormalUVs = this.expandArrayStride(vertices, { stride: 8, newStride: 8 });
-    this.appendNormals(verticesNormalUVs, { stride: 8, positionOffset: 0, normalsOffset: 3, overwrite: true, outArr: verticesNormalUVs });
-    this.appendUVs(verticesNormalUVs, { stride: 8, positionOffset: 0, uvsOffset: 6, overwrite: true, outArr: verticesNormalUVs });
-    return verticesNormalUVs;
+    // Below about 9 points the lattice is degenerate (at 1 it isn't even an array).
+    const src = this.calculateSphericalVertices({ density: Math.max(density, 12) }); // xyz, normal
+    const out = this.expandArrayStride(src, { stride: 6, newStride: 8 });           // + uv
+    this._setSphericalUVs(out);
+    return out;
+  }
+
+  /** Longitude/latitude UVs for non-indexed triangles with stride 8. */
+  static _setSphericalUVs(v) {
+    const stride = 8;
+    for ( let tri = 0; tri < v.length; tri += stride * 3 ) {
+      const idx = [tri, tri + stride, tri + (stride * 2)];
+      const pole = idx.map(i => Math.hypot(v[i], v[i + 1]) < 1e-6);
+      const u = idx.map(i => (Math.atan2(v[i + 1], v[i]) / (2 * Math.PI)) + 0.5);
+
+      // Triangle crosses the seam: move the low side past 1.
+      const others = u.filter((_, k) => !pole[k]);
+      if ( Math.max(...others) - Math.min(...others) > 0.5 ) {
+        for ( let k = 0; k < 3; k += 1 ) if ( u[k] < 0.5 ) u[k] += 1;
+      }
+
+      // Longitude is undefined at a pole, so use the average of the other two.
+      const rest = u.filter((_, k) => !pole[k]);
+      const poleU = rest.reduce((sum, x) => sum + x, 0) / rest.length;
+
+      idx.forEach((i, k) => {
+        const cosLat = Math.max(-1, Math.min(1, v[i + 2] / 0.5)); // Radius is 0.5.
+        v[i + 6] = pole[k] ? poleU : u[k];
+        v[i + 7] = Math.acos(cosLat) / Math.PI; // 0 at the top, 1 at the bottom.
+      });
+    }
   }
 
   static modelMatrixFromShape(circle, { elevationZ = 0, modelMatrix } = {}) {
@@ -1480,8 +1506,8 @@ export class SphereVertices extends BasicVertices {
     modelMatrix ??= ModelMatrix.create();
 
     // Build transform matrix.
-    modelMatrix.scale = { x: circle.radiuas, y: circle.radius, z: circle.radius };
-    modelMatrix.translation = { x: circle.x, y: circle.y, elevationZ };
+    modelMatrix.scale = { x: circle.radius, y: circle.radius, z: circle.radius };
+    modelMatrix.translation = { x: circle.x, y: circle.y, z: elevationZ };
     return modelMatrix;
   }
 
