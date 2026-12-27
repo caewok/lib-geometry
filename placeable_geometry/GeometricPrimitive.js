@@ -1142,6 +1142,19 @@ export class GeometricPrimitive {
   // ----- NOTE: Vertical Cutaway -----
 
   /**
+   * Orient cutaway polygons to match this shape's role.
+   * Cutaway convention (see CutawayPolygon#isHole): holes are isPositive, solids are not.
+   * @param {CutawayPolygon[]} cutaways     Modified in place
+   * @returns {CutawayPolygon[]} The same array, for convenience
+   */
+  _orientCutaways(cutaways) {
+    for ( const cutaway of cutaways ) {
+      if ( cutaway.isPositive ^ this.isHole ) cutaway.reverseOrientation();
+    }
+    return cutaways;
+  }
+
+  /**
    * Slice this 3d shape with a vertical plane, returning 2d cross-section(s) as CutawayPolygons.
    * Correctly handles shapes with holes (internal cavities, Polygons3d hole faces, etc.).
    * @param {PIXI.Point|Point3d} start     Starting point of the slice on the XY plane
@@ -1164,8 +1177,8 @@ export class GeometricPrimitive {
     using a2d = PIXI.Point.tmp;
     using b2d = PIXI.Point.tmp;
     for ( const face of this.faces ) {
-      const segments = face.intersectPlane(plane);
-      if ( !segments.length ) continue;
+      const segments = face.intersectPlane(plane)?.filter(Boolean); // May be null.
+      if ( !segments?.length ) continue;
 
       // Map 3D endpoints to 2D Cutaway coordinates (u = distance along slice, v = z elevation)
       segments.forEach(segment => {
@@ -1184,12 +1197,21 @@ export class GeometricPrimitive {
     const out = polyPointsArr.map(polyPoints => CutawayPolygon.fromCutawayPoints(polyPoints, start, end));
     dirSegments2d.forEach(s => s.release());
 
-    // Reverse orientation if the shape is a hole. Cutaway holes are isPositive === true.
-    const isHole = this.isHole;
-    out.forEach(poly => {
-      if ( poly.isPositive ^ isHole ) poly.reverseOrientation();
-    });
-    return out;
+    return this.#orientNestedCutaways(out);
+  }
+
+  /**
+   * Orient loops that may be nested, preserving their relative windings.
+   * The largest loop is necessarily an outer boundary, so it decides whether to flip.
+   * @param {CutawayPolygon[]} cutaways     Modified in place
+   * @returns {CutawayPolygon[]}
+   */
+  #orientNestedCutaways(cutaways) {
+    if ( !cutaways.length ) return cutaways;
+    const largest = cutaways.reduce((a, b) =>
+      Math.abs(b.signedArea()) > Math.abs(a.signedArea()) ? b : a);
+    if ( largest.isPositive ^ this.isHole ) cutaways.forEach(c => c.reverseOrientation());
+    return cutaways;
   }
 
   /**

@@ -164,12 +164,7 @@ export class QuadPrimitive extends InstancedGeometricPrimitive {
     };
     const cutaways = poly.cutaway(start, end, opts);
 
-    // Reverse orientation if the shape is a hole. Cutaway holes are isPositive === true.
-    const isHole = this.isHole;
-    cutaways.forEach(poly => {
-      if ( poly.isPositive ^ isHole ) poly.reverseOrientation();
-    });
-    return cutaways
+    return this._orientCutaways(cutaways);
   }
 
   /**
@@ -260,12 +255,7 @@ export class VerticalQuadPrimitive extends QuadPrimitive {
     };
     const cutaways = poly.cutaway(start, end, opts);
 
-    // Reverse orientation if the shape is a hole. Cutaway holes are isPositive === true.
-    const isHole = this.isHole;
-    cutaways.forEach(poly => {
-      if ( poly.isPositive ^ isHole ) poly.reverseOrientation();
-    });
-    return cutaways
+    return this._orientCutaways(cutaways);
   }
 
   prototypeFacesOutward() {
@@ -402,12 +392,7 @@ class ExtrudedInstancePrimitive extends InstancedGeometricPrimitive {
     };
     const cutaways = poly.cutaway(start, end, opts);
 
-    // Reverse orientation if the shape is a hole. Cutaway holes are isPositive === true.
-    const isHole = this.isHole;
-    cutaways.forEach(poly => {
-      if ( poly.isPositive ^ isHole ) poly.reverseOrientation();
-    });
-    return cutaways
+    return this._orientCutaways(cutaways);
   }
 
   // ----- NOTE: Drawables ----- //
@@ -857,8 +842,7 @@ export class SpherePrimitive extends InstancedGeometricPrimitive {
     }
 
     const cutaway = CutawayPolygon.fromCutawayPoints(pts, start, end);
-    if ( cutaway.isPositive ^ this.isHole ) cutaway.reverseOrientation(); // Also fixes #9.
-    return [cutaway];
+    return this._orientCutaways([cutaway]);
   }
 
   // ----- NOTE: Debug ----- //

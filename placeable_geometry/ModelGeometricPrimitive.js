@@ -170,16 +170,8 @@ export class PlanarPolygonPrimitive extends ModelGeometricPrimitive {
       .clean()
       .toPolygons()
       .map(p => CutawayPolygon.fromPolygon(p, start, end));
-
-    // Reverse orientation if the shape is a hole. Cutaway holes are isPositive === true.
-    const isHole = this.isHole;
-    cutaways.forEach(poly => {
-      if ( poly.isPositive ^ isHole ) poly.reverseOrientation();
-    });
-    return cutaways;
+    return this._orientCutaways(cutaways);
   }
-
-
 }
 
 /**
@@ -399,12 +391,7 @@ export class ExtrudedPolygonPrimitive extends ModelGeometricPrimitive {
     };
     const cutaways = poly.cutaway(start, end, opts);
 
-    // Reverse orientation if the shape is a hole. Cutaway holes are isPositive === true.
-    const isHole = this.isHole;
-    cutaways.forEach(poly => {
-      if ( poly.isPositive ^ isHole ) poly.reverseOrientation();
-    });
-    return cutaways;
+    return this._orientCutaways(cutaways);
   }
 
 
@@ -520,12 +507,7 @@ export class ExtrudedPolygonPrimitiveWithHoles extends ExtrudedPolygonPrimitive 
 
     cutaways = out.map(poly => CutawayPolygon.fromPolygon(poly, start, end));
 
-    // Reverse orientation if the shape is a hole. Cutaway holes are isPositive === true.
-    const isHole = this.isHole;
-    cutaways.forEach(poly => {
-      if ( poly.isPositive ^ isHole ) poly.reverseOrientation();
-    });
-    return cutaways;
+    return this._orientCutaways(cutaways);
   }
 
   /**
