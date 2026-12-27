@@ -463,26 +463,38 @@ export class RegionGeometry extends PlaceableGeometry {
   // ----- NOTE: Shape Updating -----
 
   _update() {
-    // console.debug(`RegionGeometry|_update ${this.placeableDocument.name} (${this.placeableId})`);
+    // Always rebuild combined shapes.
+    // Moving a hole changes which solids it cuts, even when no base shape is rebuilt.
+    // Elevation changes also have to reach the combined copies.
+    const flags = this.activeUpdates;
+    const structural = flags.has("shapes") || flags.has("wallRestriction") || flags.has("shapeConstraints");
 
-    if ( this.activeUpdates.has("shapes")
-      || this.activeUpdates.has("wallRestriction")
-      || this.activeUpdates.has("shapeConstraints") ) {
-
-      const { deleted, added } = this._updateBaseShapes();
-
-      // For deleted shapes, remove from any parent and destroy.
-      for ( const deletedShape of deleted ) {
-        if ( !deletedShape.parent ) continue;
-        deletedShape.parent.removeChild(deletedShape);
-        deletedShape.destroy();
+    if ( structural || flags.has("elevation") ) {
+      this._destroyDerivedShapes(); // Before any base shape is destroyed.
+      if ( structural ) {
+        for ( const shape of this._updateBaseShapes().deleted ) {
+          shape.parent?.removeChild(shape);
+          shape.destroy();
+        }
       }
       this._updateTransforms();
-      if ( deleted.size || added.size ) this._createShapesFromBaseShapes();
-
-    } else if ( this.activeUpdates.has("elevation") ) this._updateTransforms();
-
+      this._createShapesFromBaseShapes();
+    }
     super._update();
+  }
+
+  /** Destroy the holed and combined shapes, keeping the base shapes. */
+  _destroyDerivedShapes() {
+    const base = new Set(this.baseShapes);
+    for ( const shape of this.shapes ) {
+      if ( base.has(shape) ) continue;
+      if ( shape.is("HoledPrimitive") ) {
+        const { solid } = shape;
+        shape.destroy(false); // Detaches the children without destroying them.
+        if ( solid && !base.has(solid) ) solid.destroy();
+      } else shape.destroy();
+    }
+    this.shapes.length = 0;
   }
 
   /**
@@ -518,9 +530,9 @@ export class RegionGeometry extends PlaceableGeometry {
         baseShapes[i] = reusedShape;
       } else {
         const baseShape = this._createBaseShape(i);
+        baseShapes[i] = baseShape; // First
+        this._updateShapeDimensions(i); // Then size it.
         added.add(baseShape);
-        baseShapes[i] = baseShape;
-        this._updateShapeDimensions(i);
       }
       this.structuralSignatureMap.set(baseShapes[i], newSignature);
     }
@@ -594,29 +606,27 @@ export class RegionGeometry extends PlaceableGeometry {
    * @returns {string}
    */
   _getStructuralSignature(regionShape) {
-    // Note: Translation (x, y) might change overlap status, correctly forcing a rebuild.
-    const isRestricted = this.isWallRestricted && this.constructor.shapeIsWallRestricted(regionShape, this.placeableDocument);
-    const parts = [
-      regionShape.type,
-      regionShape.isAffectedByGrid ? "grid" : "gridless",
-      isRestricted ? "restricted" : "unrestricted",
-    ];
+    // Polygon-like, grid-constrained and wall-restricted shapes are built from their 2d polygons,
+    // so sign those polygons directly. Circles, rectangles and the like can still be moved
+    // and scaled without a rebuild.
+    const regionD = this.placeableDocument;
+    const cl = this.constructor;
+    const restricted = cl.shapeIsWallRestricted(regionShape, regionD); // Same test as _createBaseShape.
+    const baked = restricted
+      || cl.shapeIsGridConstrained(regionShape)
+      || !["circle", "ellipse", "rectangle", "line", "cone", "ring"].includes(regionShape.type);
+    const parts = [regionShape.type, `hole:${regionShape.hole}`, `baked:${baked}`];
 
-    // Append type-specific properties that fundamentally alter the underlying geometry.
-    const keys = [];
-    switch ( regionShape.type ) {
-      case "emanation": keys.push("radius"); break;
-      case "cone": keys.push("angle", "curvature", "radius"); break;
-      case "polygon": keys.push("points"); break;
-      case "ring": {
-        if ( (regionShape.radius - regionShape.innerWidth) > 0 ) keys.push("innerWidth", "outerWidth", "radius");
-        else keys.push("innerWidth", "outerWidth"); // Treat as cylinder, so radius handled via dimensions.
-        break;
+    if ( baked ) {
+      for ( const poly of this.regionShapePolygons(regionShape) ) {
+        parts.push(`${poly.isPositive}:${poly.points.join(",")}`);
       }
-      case "grid": keys.push("offsets"); break;
+      if ( restricted ) parts.push(JSON.stringify(regionD._shapeConstraints));
+    } else if ( regionShape.type === "cone" ) {
+      parts.push(regionShape.angle, regionShape.curvature, regionShape.radius);
+    } else if ( regionShape.type === "ring" ) {
+      parts.push(regionShape.radius, regionShape.innerWidth, regionShape.outerWidth);
     }
-    parts.push(...keys.map(key => `${key}:${signatureValue(regionShape[key])}`));
-    if ( regionShape.type === "grid" ) parts.push(`g:${canvas.grid.type}:${canvas.grid.sizeX}:${canvas.grid.sizeY}`);
     return parts.join("|");
   }
 
