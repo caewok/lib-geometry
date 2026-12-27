@@ -248,8 +248,9 @@ const TokenDocumentCalculationsMixin = superclass => class extends superclass {
    */
   get elevationZ() {
     const elevs = super.elevationZ;
-    elevs.topZ -= this.constructor.SPACER;
-    elevs.bottomZ -= this.constructor.SPACER;
+    const inset = this.constructor.SPACER * 0.5;
+    elevs.topZ -= inset;
+    elevs.bottomZ -= inset;
     return elevs;
   }
 
@@ -434,8 +435,8 @@ export class TokenSubGeometry extends mix(PlaceableGeometry).with(TokenDocumentC
     if ( type === TYPES.HEXAGONAL && primitiveCl.TYPE === ExtrudedPolygonPrimitive.TYPE ) {
       // We know from primitiveClassForToken that hex shape returns a valid shape, so don't repeat check here.
       const res = this.constructor.hexagonalShape(tokenD);
-      const poly2d = new PIXI.Polygon(res.points);
-      const elevs = this.elevationZ;
+      let poly = new PIXI.Polygon(res.points);
+      const b = poly.getBounds();
 
       // Fit to -0.5..0.5. Use the bounds center, which is what tokenCenter refers to.
       poly = poly.translate(-(b.x + (b.width / 2)), -(b.y + (b.height / 2)));
@@ -496,25 +497,6 @@ export class TokenSubGeometry extends mix(PlaceableGeometry).with(TokenDocumentC
   }
 }
 
-/**
- * Helper function to create shapes. Must be called using .call.
- * @param {string} [shapeFn="tokenBorder"]
- */
-function createShape(shapeFn = "tokenBorder") {
-  this.shapes.forEach(shape => shape.destroy());
-  this.shapes.length = 0;
-  const poly = this.token[shapeFn].toPolygon();
-  const shape = ExtrudedPolygonPrimitive.fromPolygon(
-    `${this.placeableId}`,
-    poly,
-    { ...this.elevationZ,
-      dims: this.constructor.tokenDimensions(this.placeableDocument),
-      center: this.constructor.tokenCenter(this.placeableDocument),
-    }
-  );
-  this.shapes.push(shape);
-}
-
 export class TokenFullGeometry extends TokenSubGeometry {
 
   /** @type {string} */
@@ -541,12 +523,24 @@ class TokenBorderGeometry extends TokenSubGeometry {
     this._builtBorder = this._borderKey(border);
     if ( !border ) return; // E.g., the token is unlit.
 
-    const poly = border.toPolygon().clone(); // Don't reverse a cached border.
+    // pad modifies the polygon in place, so clone to protect the cached border.
+    const poly = border.toPolygon().clone().pad(-this.constructor.SPACER * 0.5);
+    if ( poly.points.length < 6 ) return; // Nothing left after the inset.
     if ( !poly.isPositive ) poly.reverseOrientation();
 
     // No center or dims: faces stay in canvas coordinates.
     this.shapes.push(ExtrudedPolygonPrimitive.fromPolygon(this.placeableId, poly, { ...this.elevationZ }));
   }
+
+  refresh() {
+    if ( this._borderKey(this.border) === this._builtBorder ) return false;
+    this.initialize();
+    return true;
+  }
+
+  _update() { this.refresh(); }
+
+  _updateTransforms() { this.refresh(); } // Never move or scale a border shape.
 }
 
 /**
@@ -562,22 +556,6 @@ export class TokenConstrainedGeometry extends TokenBorderGeometry {
    * @type {string}
    */
   get placeableId() { return `${super.placeableId}_constrained`; }
-
-  _update() {
-    // If the token is constrained, redraw.
-    // If the token is not constrained, ignore.
-    if ( this.isConstrained ) {
-      this.shapeUpdated();
-      super._update();
-    }
-  }
-
-  createShapes() {
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 0;
-    // If unconstrained, ignore.
-    if ( this.isConstrained ) createShape.call(this, "constrainedTokenBorder");
-  }
 }
 
 export class TokenLitGeometry extends TokenBorderGeometry {
@@ -591,22 +569,6 @@ export class TokenLitGeometry extends TokenBorderGeometry {
    * @type {string}
    */
   get placeableId() { return `${super.placeableId}_lit`; }
-
-  _update() {
-    // If the token is constrained, redraw.
-    // If the token is not constrained, ignore.
-    if ( this.isConstrainedLit ) {
-      this.shapeUpdated();
-      super._update();
-    }
-  }
-
-  createShapes() {
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 0;
-    // If unconstrained, ignore.
-    if ( this.isConstrainedLit ) createShape.call(this, "litTokenBorder");
-  }
 }
 
 export class TokenBrightGeometry extends TokenBorderGeometry {
@@ -620,22 +582,6 @@ export class TokenBrightGeometry extends TokenBorderGeometry {
    * @type {string}
    */
   get placeableId() { return `${super.placeableId}_bright`; }
-
-  _update() {
-    // If the token is constrained, redraw.
-    // If the token is not constrained, ignore.
-    if ( this.isConstrainedBrightLit ) {
-      this.shapeUpdated();
-      super._update();
-    }
-  }
-
-  createShapes() {
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 0;
-    // If unconstrained, ignore.
-    if ( this.isConstrainedBrightLit ) createShape.call(this, "brightLitTokenBorder");
-  }
 }
 
 /**
@@ -675,14 +621,4 @@ export class TokenGeometry extends mix(Object).with(GeometrySubclassMixin, Token
   get lit() { return this.isConstrainedLit ? this._current("lit") : this.full; }
 
   get bright() { return this.isConstrainedBrightLit ? this._current("bright") : this.full; }
-
-  refresh() {
-    if ( this._borderKey(this.border) === this._builtBorder ) return false;
-    this.initialize();
-    return true;
-  }
-
-  _update() { this.refresh(); }
-
-  _updateTransforms() { this.refresh(); } // Never move or scale a border shape.
 }
