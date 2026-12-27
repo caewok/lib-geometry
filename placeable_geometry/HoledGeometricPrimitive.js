@@ -371,6 +371,10 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
     return C.firstBlockedT([start, ...ahead], { minT, maxT, direction: this.direction });
   }
 
+  intersectsRay(rayOrigin, rayDirection, opts) {
+    return this.rayIntersection(rayOrigin, rayDirection, opts) !== null;
+  }
+
   /**
    * Is a point inside the solid and outside every hole?
    * @param {Point3d} p

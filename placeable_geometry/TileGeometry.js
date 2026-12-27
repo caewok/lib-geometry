@@ -155,6 +155,7 @@ const TileDocumentCalculationsMixin = superclass => class extends superclass {
   }
 }
 
+// NOTE: TileSubGeometry
 export class TileSubGeometry extends mix(PlaceableGeometry).with(TileDocumentCalculationsMixin) {
 
   static UPDATE_KEY_MAP = new Map([
@@ -264,6 +265,10 @@ export class TileSubGeometry extends mix(PlaceableGeometry).with(TileDocumentCal
     const px = pixelCache.pixelAtCanvas(projPt.x, projPt.y);
     if ( px > pxThreshold ) return t;
     return null;
+  }
+
+  intersectsRay(rayOrigin, rayDirection, opts) {
+    return this.rayIntersection(rayOrigin, rayDirection, opts) !== null;
   }
 }
 

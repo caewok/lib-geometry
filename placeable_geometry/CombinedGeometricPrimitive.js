@@ -206,26 +206,6 @@ export class CombinedGeometricPrimitive extends GeometricPrimitive {
   }
 
   /**
-   * Nearest hit among the children. Each child applies its own culling direction, so holes work.
-   * @param {Point3d} rayOrigin
-   * @param {Point3d} rayDirection
-   * @param {object} [opts]
-   * @param {number} [opts.minT=0]
-   * @param {number} [opts.maxT=1]
-   * @returns {number|null} The t of the nearest intersection, if any
-   */
-  firstRayIntersection(rayOrigin, rayDirection, { minT = 0, maxT = 1 } = {}) {
-    let best = null;
-    const opts = { minT, maxT };
-    for ( const child of this.children ) {
-      opts.maxT = best ?? maxT;
-      const t = child.rayIntersection(rayOrigin, rayDirection, opts);
-      if ( t !== null && (best === null || t < best) ) best = t;
-    }
-    return best;
-  }
-
-  /**
    * Does this ray hit this object in 3d?
    * Stops at the first hit for a triangle facing the correct direction.
    * Ignores intersections behind the ray.
@@ -237,30 +217,17 @@ export class CombinedGeometricPrimitive extends GeometricPrimitive {
    * @returns {number|null} The distance along the ray, as a multiple of rayDirection
    */
   rayIntersection(rayOrigin, rayDirection, opts) {
+    let best = null;
     for ( const child of this.children ) {
-      const t = child.rayIntersection(rayOrigin, rayDirection, opts);
-      if ( t !== null ) return t;
+      const t = child.rayIntersection(rayOrigin, rayDirection, { ...opts, maxT: best ?? maxT });
+      if ( t !== null && (best === null || t < best) ) best = t;
     }
-    return null;
+    return best;
   }
 
-  /**
-   * Determine all ray hits for this object in 3d.
-   * Ignores intersections behind the ray.
-   * @param {Point3d} rayOrigin
-   * @param {Point3d} rayDirection
-   * @param {object} [opts]
-   * @param {number} [opts.minT=0]        Ignore hits earlier in the segment than this (multiple of rayDirection)
-   * @param {number} [opts.maxT=1]        Ignore hits later in the segment than this (multiple of rayDirection)
-   * @returns {number[]} The distance along the ray, as a multiple of rayDirection
-   */
-  allRayIntersections(rayOrigin, rayDirection, opts) {
-    const out = [];
-    for ( const child of this.children ) {
-      const t = child.rayIntersection(rayOrigin, rayDirection, opts);
-      if ( t !== null ) out.push(t);
-    }
-    return out;
+  /** Any hit among the children. */
+  intersectsRay(rayOrigin, rayDirection, opts) {
+    return this.children.some(child => child.intersectsRay(rayOrigin, rayDirection, opts));
   }
 
   /**

@@ -644,6 +644,14 @@ export class GeometricPrimitive {
   }
 
   /**
+   * Does the ray hit this shape at all? Use rayIntersection for the nearest hit.
+   * @returns {boolean}
+   */
+  intersectsRay(rayOrigin, rayDirection, opts) {
+    return this.rayIntersection(rayOrigin, rayDirection, opts) !== null;
+  }
+
+  /**
    * Elevation at a canvas location, based on the top of the region at that point.
    * @param {PIXI.Point} canvasLoc          X,Y location in grid coordinates
    * @param {object} [opts]                 Options passed to child classes
