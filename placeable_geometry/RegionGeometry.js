@@ -402,8 +402,10 @@ export class RegionGeometry extends PlaceableGeometry {
       case "cone": {
         // For flat cones, just create an extruded triangle.
         const angle = regionShape.angle;
-        if ( regionShape.type === "flat" ) out =  ConePrimitive.createFlatPrimitive(id, angle);
-        else out = ConePrimitive.create(id, angle, { curvature: regionShape.curvature, density: PIXI.Circle.approximateVertexDensity(regionShape.radius) });
+        out = ConePrimitive.create(id, regionShape.angle, {
+          curvature: regionShape.curvature,
+          density: PIXI.Circle.approximateVertexDensity(regionShape.radius)
+        });
         break;
       }
 
