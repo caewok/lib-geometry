@@ -59,6 +59,7 @@ const TRACKER_TYPES = {
 */
 
 /**
+ * NOTE: TileDocumentCalculationsMixin
  * Mostly static methods used to calculate values from the placeable document.
  */
 const TileDocumentCalculationsMixin = superclass => class extends superclass {
@@ -113,10 +114,17 @@ const TileDocumentCalculationsMixin = superclass => class extends superclass {
     const anchorX = texture?.anchorX ?? 0.5;
     const anchorY = texture?.anchorY ?? 0.5;
 
-    // Shift TL by the difference between the center (0.5) and the anchor position.
+    // Offset from the anchor to the center, in the unrotated tile.
+    const dx = width * (0.5 - anchorX);
+    const dy = height * (0.5 - anchorY);
+
+    // Apply the rotation.
+    const radians = Math.toRadians(tileD.rotation || 0);
+    const cos = Math.cos(radians);
+    const sin = Math.sin(radians);
     return Point3d.tmp.set(
-      x + (width * (0.5 - anchorX)),
-      y + (height * (0.5 - anchorY)),
+      x + (dx * cos) - (dy * sin),
+      y + (dx * sin) + (dy * cos),
       elevationZ,
     );
   }
@@ -199,11 +207,10 @@ export class TileSubGeometry extends mix(PlaceableGeometry).with(TileDocumentCal
 
     // No changes required if level is updated.
 
-    if ( this.activeUpdates.has("position") ) this._updateShapePosition();
-
-    if ( this.activeUpdates.has("rotation") ) this._updateShapeRotation();
-
-    if ( this.activeUpdates.has("scale") ) this._updateShapeScale();
+    const flags = this.activeUpdates;
+    if ( flags.has("position")
+      || flags.has("rotation")
+      || flags.has("scale") ) this._updateTransforms();
     super._update(opts);
   }
 
