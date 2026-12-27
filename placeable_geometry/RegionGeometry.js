@@ -258,7 +258,7 @@ export class RegionGeometry extends PlaceableGeometry {
     const islands = Polygons3d.buildIslands(pixiShapes, holeIndices);
 
     // Actual shapes use HoledPrimitive to combine with holes, linking to the base geometric shapes.
-    // Build a shape for each island—either the primitive or a combined.
+    // Build a shape for each island: either the primitive or a combined.
     for ( const island of islands ) {
       let shape;
       const solid = combinedBaseShapes[island.solidIndex];
@@ -401,7 +401,6 @@ export class RegionGeometry extends PlaceableGeometry {
 
       case "cone": {
         // For flat cones, just create an extruded triangle.
-        const angle = regionShape.angle;
         out = ConePrimitive.create(id, regionShape.angle, {
           curvature: regionShape.curvature,
           density: PIXI.Circle.approximateVertexDensity(regionShape.radius)
@@ -658,7 +657,7 @@ export class RegionGeometry extends PlaceableGeometry {
         dims.set(regionShape.width, regionShape.height, zHeight);
 
         // Rectangle anchors from user-defined position.
-        // Those represent percentage anchors from 0–1. Conform to the unit cube from -0.5 to 0.5.
+        // Those represent percentage anchors from 01. Conform to the unit cube from -0.5 to 0.5.
         anchors.set(0.5 - regionShape.anchorX, 0.5 - regionShape.anchorY, 0);
         break;
 
