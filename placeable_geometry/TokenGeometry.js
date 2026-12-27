@@ -435,20 +435,23 @@ export class TokenSubGeometry extends mix(PlaceableGeometry).with(TokenDocumentC
       const res = this.constructor.hexagonalShape(tokenD);
       const poly2d = new PIXI.Polygon(res.points);
       const elevs = this.elevationZ;
-      shape = ExtrudedPolygonPrimitive.fromPolygon(this.placeableId, poly2d, {
-        ...elevs,
-        dims: this.constructor.tokenDimensions(this.placeableDocument),
-        center: this.constructor.tokenCenter(this.placeableDocument),
-      });
+
+      // Fit to -0.5..0.5. Use the bounds center, which is what tokenCenter refers to.
+      poly = poly.translate(-(b.x + (b.width / 2)), -(b.y + (b.height / 2)));
+      poly = poly.scale(1 / b.width, 1 / b.height);
+      if ( !poly.isPositive ) poly.reverseOrientation();
+
+      shape = ExtrudedPolygonPrimitive.fromPrototypePolygon(this.placeableId, poly); // z from -0.5 to 0.5
     }
     shape ??= new primitiveCl(this.placeableId);
     this.shapes.push(shape);
+    this._builtKey = this._shapeKey();
   }
 
   // ----- NOTE: Update ----- //
 
   _update() {
-    if ( this.activeUpdates.has("shape") ) this.shapeUpdated();
+    if ( this.activeUpdates.has("shape") || this.activeUpdates.has("scale") ) this.shapeUpdated();
 
     // No changes required if level is updated.
     // No changes required if token rotates.
@@ -477,9 +480,17 @@ export class TokenSubGeometry extends mix(PlaceableGeometry).with(TokenDocumentC
     this._updateShapeScale();
   }
 
+  _shapeKey() {
+    const tokenD = this.placeableDocument;
+    const cl = this.constructor.primitiveClassForToken(tokenD);
+    if ( cl !== ExtrudedPolygonPrimitive ) return cl.TYPE;
+    return `${cl.TYPE}_${tokenD.width}_${tokenD.height}_${tokenD.shape}_${canvas.scene.grid.columns}`;
+  }
+
   shapeUpdated() {
-    const primitiveCl = this.constructor.primitiveClassForToken(this.placeableDocument);
-    if ( this.shape?.is(primitiveCl.TYPE) ) return;
+    // Every large hex uses the same primitive class,so compare what the shape was built from
+    // to determine whether it should be updated.
+    if ( this.shape && this._shapeKey() === this._builtKey ) return;
     this.initialize();
   }
 }
