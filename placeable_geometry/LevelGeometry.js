@@ -138,7 +138,7 @@ const LevelCalculationsMixin = superclass => class extends superclass {
     if ( !cache ) return canvas.scene.dimensions.sceneRect.center;
 
     const elevZ = gridUnitsToPixels(this.constructor.LEVEL_TYPE === "background"
-      ? levelD.elevation.base : levelD.elevation.top;);
+      ? levelD.elevation.base : levelD.elevation.top);
     const { width, height } = cache;
     using TL = cache._toCanvasCoordinates(0, 0);
     using BR = cache._toCanvasCoordinates(width, height);

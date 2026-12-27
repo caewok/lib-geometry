@@ -171,10 +171,6 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
 
   get bottomZ() { return this.aabb.min.z; }
 
-  set topZ(value) { this.#topZ = value; }
-
-  set bottomZ(value) { this.#bottomZ = value; }
-
   // ----- NOTE: Derived top/bottom caps ----- //
 
   /** @type {ModelGeometricPrimitive|null} */

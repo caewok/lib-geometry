@@ -1093,19 +1093,19 @@ export class GeometricPrimitive {
     ip.bottom ??= { corners: {}, mids: {} };
     ip.middle ??= { corners: {}, mids: {} };
 
-    ip.top.corners: topFace.points.map(pt => pt.clone());
-    ip.top.mids: this.calculateMidPoints(topFace.points);
+    ip.top.corners = topFace.points.map(pt => pt.clone());
+    ip.top.mids = this.calculateMidPoints(topFace.points);
 
-    ip.bottom.corners: bottomFace.points.map(pt => pt.clone());
-    ip.bottom.mids: this.calculateMidPoints(bottomFace.points);
+    ip.bottom.corners = bottomFace.points.map(pt => pt.clone());
+    ip.bottom.mids = this.calculateMidPoints(bottomFace.points);
 
     // Build the mid points from the top and bottom.
-    ip.middle.corners: new Array(n);
-    ip.middle.mids: new Array(n);
+    ip.middle.corners = new Array(n);
+    ip.middle.mids = new Array(n);
 
     for ( let i = 0; i < n; i += 1 ) {
-      middle.corners[i] = Point3d.midPoint(top.corners[i], bottom.corners[i]);
-      middle.mids[i] = Point3d.midPoint(top.mids[i], bottom.mids[i]);
+      ip.middle.corners[i] = Point3d.midPoint(ip.top.corners[i], ip.bottom.corners[i]);
+      ip.middle.mids[i] = Point3d.midPoint(ip.top.mids[i], ip.bottom.mids[i]);
     }
 
     return ip;
