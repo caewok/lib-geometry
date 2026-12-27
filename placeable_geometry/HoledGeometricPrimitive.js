@@ -264,22 +264,6 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
     return shapes;
   }
 
-  _elevatePolygon(poly) {
-    const pts3d = poly.iteratePoints(pt => {
-      const pt3d = Point3d.tmp.set(pt.x, pt.y, this.elevationAtCanvasLocation(pt));
-      pt.release();
-      return pt3d;
-    });
-
-    const out = Polygon3d.from3dPoints(pts3d);
-    pts3d.forEach(pt => pt.release());
-    if ( poly.isPositive ^ out.isHole ) out.invertRole();
-    return out;
-  }
-
-
-
-
   // ----- NOTE: Drawables and faces ----- //
 
   /**

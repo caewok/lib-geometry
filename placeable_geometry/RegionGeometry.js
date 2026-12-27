@@ -634,37 +634,6 @@ export class RegionGeometry extends PlaceableGeometry {
     return { center, angles, dims, anchors, topZ, bottomZ };
   }
 
-  /**
-   * Polygon, circle, or ellipse that represents the shape.
-   * Rectangles ignored as a 4-point polygon will be transformed to a Quad3d in ModelGeometricPrimitive
-   * Used instead of just regionShape.polygons where feasible, because shapes other than polygon may be more efficient.
-   * @param {RegionShape} regionShape
-   * @returns {PIXI.Polygon[]|PIXI.Ellipse[]|PIXI.Circle[]|PIXI.Circle[2]} Pixi shape, or two circles for rings.
-   */
-  _shapeToPIXI(regionShape) {
-    // TODO: In theory, rotation can be handled by the shape dimension update. But would need to rotate
-    // everything (holes) if the shape itself is rotated, plus additional handling if holes are rotated.
-    // Probably not worth it...
-    if ( regionShape.rotation ) return this.regionShapePolygons(regionShape);
-
-    switch ( regionShape.type ) {
-      case "circle":  return [new PIXI.Circle(regionShape.x, regionShape.y, regionShape.radius)];
-      case "ellipse": return [new PIXI.Ellipse(regionShape.x, regionShape.y, regionShape.radiusX, regionShape.radiusY)];
-      case "ring": {
-        const innerRadius = regionShape.radius - regionShape.innerWidth;
-        const outerRadius = regionShape.radius + regionShape.outerWidth;
-        const outer = new PIXI.Circle(regionShape.x, regionShape.y, outerRadius)
-        if ( innerRadius > 0 ) {
-          const inner = new PIXI.Circle(regionShape.x, regionShape.y, innerRadius);
-          return [outer, inner];
-        }
-        return outer;
-      }
-      default: return this.regionShapePolygons(regionShape);
-    }
-
-  }
-
   // ----- NOTE: Levels ----- //
 
 
