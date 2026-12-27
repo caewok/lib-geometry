@@ -124,7 +124,11 @@ export const GeometrySubclassMixin = superclass => class extends superclass {
   }
 
   update(updateKeys) {
-    if ( this._iterateGeometriesBoolean("update", updateKeys) ) this._update(); // For AABB and updateCount.
+    if ( this._iterateGeometriesBoolean("update", updateKeys) ) {
+      this._update(); // For AABB and updateCount.
+      return true;
+    }
+    return false;
   }
 
   updateCount = 0;
