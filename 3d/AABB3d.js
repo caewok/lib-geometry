@@ -490,6 +490,7 @@ export class AABB3d extends AABB2d {
     if ( this.containsPoint(center) ) return true;
 
     // Test if the polygon plane overlaps this box.
+    // Optional, but may be preferable to check first.
     if ( !this.overlapsPlane(circle3d.plane) ) return false;
 
     const EPSILON = 1e-06;
@@ -526,8 +527,8 @@ export class AABB3d extends AABB2d {
     if ( gLo === undefined || gHi === undefined ) return false; // Plane misses the box.
 
     let lambda;
-    if ( gLo.almostLessThan(0, EPSILON) ) lambda = lo;
-    else if ( gHi.almostLessThan(0, EPSILON) ) lambda = hi;
+    if ( gLo.almostEqual(0, EPSILON) ) lambda = lo;
+    else if ( gHi.almostEqual(0, EPSILON) ) lambda = hi;
     else lambda = lo - ((gLo * (hi - lo)) / (gHi - gLo));
     offset(lambda);
     return Point3d.distanceSquaredBetween(pt, center) <= (r * r) + EPSILON;
