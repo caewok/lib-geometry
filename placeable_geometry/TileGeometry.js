@@ -168,17 +168,26 @@ export class TileSubGeometry extends mix(PlaceableGeometry).with(TileDocumentCal
 
   get shape() { return this.shapes[0]; } // Tiles currently always only using a single shape.
 
+  /**
+   * Replace the current shape. Tiles are flat surfaces that block from both sides.
+   * @param {GeometricPrimitive} shape
+   */
+  _setShape(shape) {
+    this.shapes.forEach(s => s.destroy());
+    this.shapes.length = 0;
+    shape.direction = shape.constructor.CULL_FACES.DOUBLE;
+    this.shapes.push(shape);
+  }
+
   initialize() {
     this.constructor.cacheManager.cacheDocument(this.placeableDocument); // Async.
     super.initialize();
   }
 
   createShapes() {
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 1;
-    this.shapes[0] = new TexturedQuadPrimitive(this.placeableId);
-    this.shapes[0].direction = TexturedQuadPrimitive.CULL_FACES.DOUBLE; // Tiles block on both sides.
-    this.shapes[0].textureURL = this.constructor.textureSource(this.placeableDocument);
+    const shape = new TexturedQuadPrimitive(this.placeableId);
+    shape.textureURL = this.constructor.textureSource(this.placeableDocument);
+    this._setShape(shape);
   }
 
   // ----- NOTE: Update ----- //
@@ -285,10 +294,7 @@ export class TileBoundingRectGeometry extends TileSubGeometry {
   }
 
   createShapes() {
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 0;
-    const shape = new QuadPrimitive(this.placeableId);
-    this.shapes.push(shape);
+    this._setShape(new QuadPrimitive(this.placeableId));
   }
 
   _update(opts) {
@@ -357,9 +363,6 @@ export class TileBoundingPolygonGeometry extends TileSubGeometry {
     const cache = this.pixelCache;
     if ( !cache ) return super.createShapes();
 
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 0;
-
     const poly = this._boundingPolygon;
     const elevationZ = this.elevationZ;
     const poly3d = Polygon3d.fromPolygon(poly, { elevationZ });
@@ -369,7 +372,7 @@ export class TileBoundingPolygonGeometry extends TileSubGeometry {
       angles: this.constructor.tileRotation(this.placeableDocument),
     };
     const shape = PlanarPolygonPrimitive.fromPolygon3d(this.placeableId, poly3d, opts)
-    this.shapes.push(shape);
+    this._setShape(shape);
   }
 
   _update() {
@@ -413,9 +416,6 @@ export class TilePolygonsGeometry extends TileFullGeometry {
     const polys = this._polygons;
     if ( !polys ) return super.createShapes();
 
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 0;
-
     const elevationZ = this.elevationZ;
     const polys3d = Polygons3d.fromPolygons(polys, { elevationZ });
     const opts = {
@@ -424,7 +424,7 @@ export class TilePolygonsGeometry extends TileFullGeometry {
       angles: this.constructor.tileRotation(this.placeableDocument),
     };
     const shape = PlanarPolygonPrimitive.fromPolygon3d(`${this.placeableId}_alphaThresholdPolygons`, polys3d, opts);
-    this.shapes.push(shape);
+    this._setShape(shape);
   }
 
   _update() {
@@ -469,9 +469,6 @@ export class TileTrianglesGeometry extends TileSubGeometry {
     const tris = this.constructor._triangulate(polys, this.elevationZ);
     if ( !tris.polygons.length ) return super.createShapes();
 
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 0;
-
     const tileD = this.placeableDocument;
     const shape = PlanarPolygonPrimitive.fromPolygon3d(this.placeableId, tris, {
       center: this.constructor.tileCenter(tileD),
@@ -479,8 +476,8 @@ export class TileTrianglesGeometry extends TileSubGeometry {
       angles: this.constructor.tileRotation(tileD),
     });
     tris.release(); // The prototype faces are transformed copies.
-    shape.direction = PlanarPolygonPrimitive.CULL_FACES.DOUBLE;
-    this.shapes.push(shape);
+
+    this._setShape(shape);
     this._updateTransforms(); // A texture-only update won't otherwise position the new shape.
   }
 
