@@ -125,9 +125,9 @@ export class WallGeometry extends PlaceableGeometry {
     const rotZ = this.constructor.wallAngle(wallD)
     const lengthXY = this.constructor.wallLength(wallD);
     const { topZ, bottomZ } = this.elevationZ;
-    const zHeight = topZ - bottomZ;
+    const { z, zHeight } = this.constructor.zDimensions(topZ, bottomZ); // z is the midpoint.
 
-    using center3d = Point3d.tmp.set(ctr2d.x, ctr2d.y, 0);
+    using center3d = Point3d.tmp.set(ctr2d.x, ctr2d.y, z);
     using angles = Point3d.tmp.set(0, 0, rotZ);
     const shape = this.shapes[0]; // Walls contain only a single shape.
     shape.setPosition(center3d);
