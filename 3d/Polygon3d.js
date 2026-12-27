@@ -3377,7 +3377,8 @@ export class Polygons3d extends Polygon3d {
     for ( let i = 0; i < n; i += 1 ) {
       const outPoly = outPolys[i];
       const thisPoly = thisPolys[i];
-      if ( outPoly.is(thisPoly.constructor.TYPE)
+      if ( outPoly
+        && outPoly.is(thisPoly.constructor.TYPE)
         && thisPoly.is(outPoly.constructor.TYPE) ) thisPoly.clone(outPoly);
       else outPolys[i] = thisPoly.clone();
     }

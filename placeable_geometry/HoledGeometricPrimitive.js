@@ -57,7 +57,7 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
   }
 
   destroy(children = true) {
-    if ( this.#caps ) this.#caps.release();
+    this.#caps?.destroy();
     this.#caps = null;
     this.holes.length = 0;
     super.destroy(children);
@@ -214,8 +214,12 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
    * @returns {Polygon3d[]}
    */
   _buildBottomFaces() {
-    if ( !this.holes.length && this.solid.bottomFaces.length === 1 ) return this.solid.bottomFaces;
-    const polys = [...this.solid.bottomFaces, ...this.holes.flatMap(h => h.bottomFaces)];
+    if ( !this.holes.length && this.solid.bottomFaces.length === 1 ) {
+      return this.solid.bottomFaces.map(face => face.clone());
+    }
+    // from3dPolygons keeps references, so clone first.
+    const polys = [...this.solid.bottomFaces, ...this.holes.flatMap(h => h.bottomFaces)]
+      .map(face => face.clone());
     return [Polygons3d.from3dPolygons(polys)];
   }
 
@@ -225,7 +229,7 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
    * @returns {(Polygon3d|Polygons3d)[]}
    */
   _subtractHolesFromTopFaces() {
-    if ( !this.holes.length ) return this.solid.topFaces;
+    if ( !this.holes.length ) return this.solid.topFaces.map(face => face.clone());
 
     // Get 2d versions of all top faces and holes, by simply dropping the "z" axis.
     const solids = this.solid.topFaces.map(face => face.toPolygon2d());
@@ -236,7 +240,7 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
     const filteredSolids = [];
     for ( let i = 0, n = solids.length; i < n; i += 1 ) {
       const solid = solids[i];
-      if ( !holes.some(h => solid.overlaps(h)) ) shapes.push(this.solid.topFaces[i]);
+      if ( !holes.some(h => solid.overlaps(h)) ) shapes.push(this.solid.topFaces[i].clone());
       else filteredSolids.push(solid);
     }
 
