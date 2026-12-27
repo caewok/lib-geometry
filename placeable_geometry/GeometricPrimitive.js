@@ -593,7 +593,7 @@ export class GeometricPrimitive {
    * @param {number} [opts.direction=this.CULL_FACES.BACK]    Orientation of a blocking face
    * @returns {number|null} The direction along the ray if it is blocked
    */
-  static firstBlockedT(crossings, { minT = 0, maxT = 1, direction = this.CULL_FACES.BACK }) {
+  static firstBlockedT(crossings, { minT = 0, maxT = 1, direction = this.CULL_FACES.BACK } = {}) {
     let depth = 0; // Crossings behind the origin still count, so a ray that starts inside material is handled.
     for ( const { t, ds } of crossings ) {
       const before = depth;
