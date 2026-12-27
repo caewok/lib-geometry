@@ -517,9 +517,9 @@ export class RegionGeometry extends PlaceableGeometry {
         baseShapes[i] = reusedShape;
       } else {
         const baseShape = this._createBaseShape(i);
-        this._updateShapeDimensions(i);
         added.add(baseShape);
         baseShapes[i] = baseShape;
+        this._updateShapeDimensions(i);
       }
       this.structuralSignatureMap.set(baseShapes[i], newSignature);
     }
