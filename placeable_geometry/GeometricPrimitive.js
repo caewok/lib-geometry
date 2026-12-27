@@ -411,7 +411,7 @@ export class GeometricPrimitive {
     this._syncWorld();
     if ( this.isDirty(this.constructor.DIRTY.AABB) ) this.updateAABB();
 
-    if ( this.faces.length && CONFIG[GEOMETRY_LIB_ID].CONFIG.debug ) {
+    if ( CONFIG[GEOMETRY_LIB_ID].CONFIG.debug && this.faces.length ) {
       if ( Number.isNaN(this.prototypeAABB.min.x)
         || Number.isNaN(this.prototypeAABB.min.y)
         || Number.isNaN(this.prototypeAABB.min.z)
