@@ -57,6 +57,7 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
   }
 
   destroy(children = true) {
+    if ( this.#caps ) this.#caps.release();
     this.#caps = null;
     this.holes.length = 0;
     super.destroy(children);
