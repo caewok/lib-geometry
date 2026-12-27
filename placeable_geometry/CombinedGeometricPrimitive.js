@@ -64,9 +64,10 @@ export class CombinedGeometricPrimitive extends GeometricPrimitive {
       if ( children ) child.destroy();
     }
     this.children.length = 0;
-    this.faces.length = 0; // Faces belong to the children; do not release again in super.destroy.
     super.destroy();
   }
+
+  _releaseFaces(_faces) { } // These belong to the children or the caps.
 
   // ----- NOTE: Children ----- //
 

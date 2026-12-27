@@ -224,12 +224,17 @@ export class GeometricPrimitive {
    * Destroy this geometric primitive, releasing associated memory in buffers.
    */
   destroy() {
-    this.#faces.forEach(face => face.release());
-    this.#faces.length = 0;
+    this._releaseFaces(this.#faces);
     this.modelMatrix.destroy();
     this.modelMatrix = null;
     this.id = null;
   }
+
+  /**
+   * Release the faces this primitive owns.
+   * @param {Polygon3d[]} faces
+   */
+  _releaseFaces(faces) { faces.forEach(face => face.release()); faces.length = 0; }
 
   // ----- NOTE: Update Flags ----- //
 
