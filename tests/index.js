@@ -14,6 +14,7 @@ import { registerTests as registerPolygon3dTests } from "./Polygon3d.test.js";
 import { registerTests as registerEllipse3dTests } from "./Ellipse3d.test.js";
 import { registerTests as registerVerticesTests } from "./Vertices.test.js";
 import { registerTests as registerSDFTests } from "./SDF.test.js";
+import { registerTests as registerGeometricPrimitiveTests } from "./GeometricPrimitive.test.js";
 
 export function registerTests(quench) {
   registerAABBTests(quench);
@@ -27,4 +28,5 @@ export function registerTests(quench) {
   registerVerticesTests(quench);
   registerSDFTests(quench);
   registerEllipse3dTests(quench);
+  registerGeometricPrimitiveTests(quench);
 }
