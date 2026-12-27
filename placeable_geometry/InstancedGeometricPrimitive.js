@@ -747,6 +747,35 @@ export class SpherePrimitive extends InstancedGeometricPrimitive {
   }
 
   /**
+   * Solve the ray-sphere quadratic for a ray intersection of the spehere.
+   * Do it in prototype space, so it handles ellipsoids and rotation.
+   * This also avoids throwing an error because the Sphere has no plane.
+   */
+  rayIntersection(rayOrigin, rayDirection, opts = {}) {
+    const toLocal = this.worldMatrix.invert();
+    using o = toLocal.multiplyPoint3d(rayOrigin);
+    using d = toLocal.multiplyPoint3d(rayDirection, Point3d.tmp, 0); // w = 0: a direction.
+    const { center, radiusSquared } = this.prototypeFaces[0];
+    using oc = o.subtract(center);
+
+    const a = d.dot(d);
+    const b = 2 * oc.dot(d);
+    const disc = (b * b) - (4 * a * (oc.dot(oc) - radiusSquared));
+    if ( !a || disc <= 0 ) return null; // Miss or graze.
+
+    const root = Math.sqrt(disc);
+    const s = this.reversed ? -1 : 1; // +1 enters material.
+    const crossings = [
+      { t: (-b - root) / (2 * a), s, ds: null },
+      { t: (-b + root) / (2 * a), s: -s, ds: null },
+    ];
+    const C = this.constructor;
+    return C.firstBlockedT(C.clusterCrossings(crossings), { ...opts, direction: this.direction });
+  }
+
+  validate() { return this.prototypeFaces[0].radius > 0; }
+
+  /**
    * Slice this 3d shape with a vertical plane, returning 2d cross-section(s).
    * @param {PIXI.Point} start     Starting point of the slice on the XY plane
    * @param {PIXI.Point} end        Ending point of the slice on the XY plane

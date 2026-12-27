@@ -55,7 +55,7 @@ export class Sphere {
   }
 
   /** @type {Point3d} */
-  center = new Point3d();
+  center = Point3d.tmp;
 
   /** @type {boolean} */
   isHole = false;
@@ -76,6 +76,8 @@ export class Sphere {
   }
 
   points() { return [this.center.clone()]; }
+
+  get centroid() { return this.center; }
 
 
   invertRole() { this.isHole = !this.isHole; return this; }
