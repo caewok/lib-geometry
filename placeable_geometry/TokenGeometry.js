@@ -178,13 +178,15 @@ const TokenDocumentCalculationsMixin = superclass => class extends superclass {
   get isConstrainedLit() {
     const token = this.token;
     if ( !token ) return false;
-    return !token.constrainedTokenBorder.equals(token.litTokenBorder);
+    const lit = token.litTokenBorder;
+    return !lit || !token.constrainedTokenBorder.equals(lit);
   }
 
   get isConstrainedBrightLit() {
     const token = this.token;
     if ( !token ) return false;
-    return !token.constrainedTokenBorder.equals(token.brightLitTokenBorder);
+    const lit = token.brightLitTokenBorder;
+    return !lit || !token.constrainedTokenBorder.equals(lit);
   }
 
   // ----- NOTE: Opacity and Levels ----- //
@@ -335,7 +337,6 @@ const TokenDocumentCalculationsMixin = superclass => class extends superclass {
 
 
 }
-
 
 /**
  * Geometry that is specific to all tokens.
@@ -520,11 +521,41 @@ export class TokenFullGeometry extends TokenSubGeometry {
   get placeableId() { return `${super.placeableId}_full`; }
 }
 
+class TokenBorderGeometry extends TokenSubGeometry {
+  static BORDER; // Token property holding the 2d border.
+
+  _builtBorder;
+
+  get border() { return this.token?.[this.constructor.BORDER]; }
+
+  _borderKey(border) {
+    if ( !border ) return "none";
+    const { topZ, bottomZ } = this.elevationZ;
+    return `${topZ},${bottomZ},${border.toPolygon().points.join(",")}`;
+  }
+
+  createShapes() {
+    this.shapes.forEach(shape => shape.destroy());
+    this.shapes.length = 0;
+    const border = this.border;
+    this._builtBorder = this._borderKey(border);
+    if ( !border ) return; // E.g., the token is unlit.
+
+    const poly = border.toPolygon().clone(); // Don't reverse a cached border.
+    if ( !poly.isPositive ) poly.reverseOrientation();
+
+    // No center or dims: faces stay in canvas coordinates.
+    this.shapes.push(ExtrudedPolygonPrimitive.fromPolygon(this.placeableId, poly, { ...this.elevationZ }));
+  }
+}
+
 /**
  * Geometry for the constrained token shape, considering walls.
  * Does not currently consider bottom/top elevation obstacles as constraining.
  */
-export class TokenConstrainedGeometry extends TokenSubGeometry {
+export class TokenConstrainedGeometry extends TokenBorderGeometry {
+
+  static BORDER = "constrainedTokenBorder";
 
   /**
    * Create an id used for the model matrix tracking.
@@ -549,7 +580,9 @@ export class TokenConstrainedGeometry extends TokenSubGeometry {
   }
 }
 
-export class TokenLitGeometry extends TokenSubGeometry {
+export class TokenLitGeometry extends TokenBorderGeometry {
+
+  static BORDER = "litTokenBorder";
 
   get isLit() { return Boolean(this.token.litTokenBorder); }
 
@@ -576,7 +609,9 @@ export class TokenLitGeometry extends TokenSubGeometry {
   }
 }
 
-export class TokenBrightGeometry extends TokenSubGeometry {
+export class TokenBrightGeometry extends TokenBorderGeometry {
+
+  static BORDER = "brightLitTokenBorder";
 
   get isBrightLit() { return Boolean(this.token.brightLitTokenBorder); }
 
@@ -624,15 +659,30 @@ export class TokenGeometry extends mix(Object).with(GeometrySubclassMixin, Token
     AABB3d.fromTokenDocument(this.placeableDocument, this.aabb);
   }
 
+  _current(key) {
+    const geom = this._getSubclass(key);
+    geom.refresh();
+    return geom;
+  }
+
   /** @type {TokenSubGeometry} */
   get boundarySubtype() { return this.full; }
 
   get calculated() { return this.isConstrained ? this.constrained : this.full; }
 
-  get constrained() { return this.isConstrained ? this._getSubclass("constrained") : this.full; }
+  get constrained() { return this.isConstrained ? this._current("constrained") : this.full; }
 
-  get lit () { return this.isConstrainedLit ? this._getSubclass("lit") : this.full; }
+  get lit() { return this.isConstrainedLit ? this._current("lit") : this.full; }
 
-  get bright () { return this.isConstrainedBrightLit ? this._getSubclass("bright") : this.full; }
+  get bright() { return this.isConstrainedBrightLit ? this._current("bright") : this.full; }
 
+  refresh() {
+    if ( this._borderKey(this.border) === this._builtBorder ) return false;
+    this.initialize();
+    return true;
+  }
+
+  _update() { this.refresh(); }
+
+  _updateTransforms() { this.refresh(); } // Never move or scale a border shape.
 }
