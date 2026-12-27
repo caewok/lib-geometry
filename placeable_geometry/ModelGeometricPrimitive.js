@@ -278,7 +278,7 @@ export class ExtrudedPolygonPrimitive extends ModelGeometricPrimitive {
     // Shoot ray straight down; test only top faces.
     using rayOrigin = Point3d.tmp.set(canvasLoc.x, canvasLoc.y, 1e10);
     using rayDirection = Point3d.tmp.set(0, 0, -1);
-    const t = this.rayIntersection(rayOrigin, rayDirection, { faces: this.topFaces });
+    const t = this.rayIntersection(rayOrigin, rayDirection, { faces: this.topFaces, maxT: Infinity });
     return t === null ? null : 1e10 - t;
   }
 
@@ -478,7 +478,9 @@ export class ExtrudedPolygonPrimitiveWithHoles extends ExtrudedPolygonPrimitive 
     const topFace = topFaces[0];
     const bottomFace = bottomFaces[0];
 
-    if ( !bottomFace.polygons ) return super.verticalSlice(start, end, { topZ, bottomZ });
+    // A tipped shape should fall back to the generic slicer.
+    const rot = this.modelMatrix.rotation;
+    if ( !bottomFace.polygons || rot.x || rot.y ) return super.verticalSlice(start, end, { topZ, bottomZ });
 
     // Determine top and bottom elevations.
     topZ ??= topFace.points[0].z;
@@ -490,7 +492,7 @@ export class ExtrudedPolygonPrimitiveWithHoles extends ExtrudedPolygonPrimitive 
 
     // Because the bottom face is parallel to XY plane, we can just drop the Z axis.
     let cutaways = [];
-    for ( const poly of this.bottomFace.polygons ) {
+    for ( const poly of bottomFace.polygons ) {
       const poly2d = poly.toPolygon2d().cutaway(start, end, opts);
       if ( poly2d ) cutaways.push(...poly2d);
     }
