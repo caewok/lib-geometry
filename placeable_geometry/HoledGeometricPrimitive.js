@@ -415,5 +415,10 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
     }
     return ip;
   }
+
+  elevationAtCanvasLocation(canvasLoc, opts) {
+    if ( !this.containsProjectedXY(canvasLoc) ) return null;
+    return this.solid.elevationAtCanvasLocation(canvasLoc, opts);
+  }
 }
 
