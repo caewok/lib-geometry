@@ -393,6 +393,7 @@ export class TileBoundingPolygonGeometry extends TileSubGeometry {
       angles: this.constructor.tileRotation(this.placeableDocument),
     };
     const shape = PlanarPolygonPrimitive.fromPolygon3d(this.placeableId, poly3d, opts)
+    poly3d.release();
     this._setShape(shape);
   }
 
@@ -445,6 +446,7 @@ export class TilePolygonsGeometry extends TileFullGeometry {
       angles: this.constructor.tileRotation(this.placeableDocument),
     };
     const shape = PlanarPolygonPrimitive.fromPolygon3d(`${this.placeableId}_alphaThresholdPolygons`, polys3d, opts);
+    poly3d.release();
     this._setShape(shape);
   }
 

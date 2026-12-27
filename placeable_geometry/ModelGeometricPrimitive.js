@@ -61,7 +61,8 @@ export class ModelGeometricPrimitive extends GeometricPrimitive {
    */
   static canvasToPrototypeFaces(faces, opts = {}) {
     // Default approach is that the faces equal the prototype faces; model matrix is identity.
-    if ( !(opts.center || opts.dims || opts.angles || opts.anchors ) ) return faces;
+    // Always return new faces, so the caller still owns the input.
+    if ( !(opts.center || opts.dims || opts.angles || opts.anchors ) ) return faces.map(face => face.clone());
 
     // Build a matrix to transform each face;
     const M = this.toPrototypeModel(opts);
@@ -317,6 +318,7 @@ export class ExtrudedPolygonPrimitive extends ModelGeometricPrimitive {
     const top = Polygon3d.fromPIXIShape(poly, { elevationZ: opts.topZ, density: opts.density, isHole });
     const faces = this._facesFromPolygon3d(top, opts);
     const prototypeFaces = this.canvasToPrototypeFaces(faces, opts);
+    faces.forEach(face => face.release()); // Includes top.
     const out = new this(id, prototypeFaces);
     out.isHole = isHole;
     return out;
@@ -455,6 +457,7 @@ export class ExtrudedPolygonPrimitiveWithHoles extends ExtrudedPolygonPrimitive 
     top.polygons.push(...holes.map(hole => Polygon3d.fromPIXIShape(hole, { elevationZ: opts.topZ || 0, isHole: true })));
     const faces = this._facesFromPolygon3d(top, opts);
     const allProtoFaces = this.canvasToPrototypeFaces(faces, opts);
+    faces.forEach(face => face.release()); // Includes top.
     return new this(id, allProtoFaces);
   }
 

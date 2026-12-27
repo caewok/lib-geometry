@@ -471,6 +471,15 @@ export class GeometricPrimitive {
 
   // Prototype faces should be set at initialization and not otherwise be dirty.
 
+  /*
+   * Face ownership:
+   * - Whoever creates a face releases it, unless it is passed to a primitive constructor.
+   * - A primitive owns the faces given to its constructor and the world faces it generates.
+   * - Instanced prototype faces belong to the class and are never released.
+   * - Containers and face getters lend faces. Don't modify, release, or hold onto them;
+   *   clone if they must outlive the next change to the shape.
+   */
+
   /** @type {Polygon3d[]} */
   prototypeFaces = [];
 
@@ -787,10 +796,11 @@ export class GeometricPrimitive {
    * Default approach uses the prototype faces.
    */
   _generateInstanceVertices(vo) {
-    const reversed = this.reversed;
-    const protoFaces = reversed
-      ? this.prototypeFaces.map(face => face.clone().invertRole()) : this.prototypeFaces;
-    return this.constructor.generateVerticesForFaces(protoFaces, vo);
+    if ( !this.reversed ) return this.constructor.generateVerticesForFaces(this.prototypeFaces, vo);
+    const faces = this.prototypeFaces.map(face => face.clone().invertRole());
+    const out = this.constructor.generateVerticesForFaces(faces, vo);
+    faces.forEach(face => face.release());
+    return out;
   }
 
   /** @type {VertexObject} */
