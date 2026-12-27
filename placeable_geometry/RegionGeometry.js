@@ -407,6 +407,13 @@ export class RegionGeometry extends PlaceableGeometry {
     super._update();
   }
 
+  destroy() {
+    this._destroyDerivedShapes(); // First, so no base shape gets destroyed twice.
+    this.baseShapes.forEach(shape => shape.destroy());
+    this.baseShapes.length = 0;
+    super.destroy(); // this.shapes is now empty.
+  }
+
   /** Destroy the holed and combined shapes, keeping the base shapes. */
   _destroyDerivedShapes() {
     const base = new Set(this.baseShapes);
