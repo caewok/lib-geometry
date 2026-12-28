@@ -483,8 +483,8 @@ export class ExtrudedPolygonPrimitiveWithHoles extends ExtrudedPolygonPrimitive 
     if ( !bottomFace.polygons || rot.x || rot.y ) return super.verticalSlice(start, end, { topZ, bottomZ });
 
     // Determine top and bottom elevations.
-    topZ ??= topFace.points[0].z;
-    bottomZ ??= bottomFace.points[0].z;
+    topZ ??= topFace.polygons ? topFace.polygons[0].points[0].z : topFace.points[0].z;
+    bottomZ ??= bottomFace.polygons ? bottomFace.polygons[0].points[0].z : bottomFace.points[0].z;
     const opts = {
       topElevationFn: () => topZ,
       bottomElevationFn: () => bottomZ,
