@@ -50,6 +50,21 @@ drawing.drawShape(bounds)
  */
 export class Ellipse extends PIXI.Ellipse {
 
+  /** @type {string} */
+  static TYPE = "Ellipse";
+
+  /** @type {string[]} */
+  static TYPE_HIERARCHY = [this.TYPE, "PIXI.Ellipse"]; // PIXI.Ellipse.TYPE_HIERARCHY not guaranteed to exist yet.
+
+  /**
+   * Check if this instance matches a given type name,
+   * supporting inheritance from parent classes.
+   * @param {string} typeName
+   * @returns {boolean}
+   */
+  is(typeName) { return this.constructor.TYPE_HIERARCHY.includes(typeName); }
+
+
   /**
    * Default representation has the major axis horizontal (halfWidth), minor axis vertical (halfHeight)
    *
@@ -263,4 +278,37 @@ export class Ellipse extends PIXI.Ellipse {
     const shape = this.rotation ? this.toPolygon() : this;
     drawTool.shape(shape, opts);
   }
+}
+
+/**
+ * Apply a PIXI.Matrix to handle rotated ellipses when drawing.
+ */
+export function registerPIXIEllipseDrawing() {
+
+  const originalDrawShape = PIXI.Graphics.prototype.drawShape;
+
+  PIXI.Graphics.prototype.drawShape = function(shape) {
+    if (shape instanceof PIXI.Ellipse && shape.is("Ellipse")) {
+      // Save any existing matrix on the Graphics instance
+      const prevMatrix = this._matrix ? this._matrix.clone() : null;
+
+      // Build a matrix that rotates around the ellipse's center
+      const mat = new PIXI.Matrix()
+        .translate(-shape.x, -shape.y)
+        .rotate(shape.radians)
+        .translate(shape.x, shape.y);
+
+      // Combine with any pre-existing matrix if present
+      if ( prevMatrix ) mat.prepend(prevMatrix);
+
+      // Apply matrix, draw an unrotated ellipse at (x, y), and restore matrix
+      this.setMatrix(mat);
+      this.drawEllipse(shape.x, shape.y, shape.width, shape.height);
+      this.setMatrix(prevMatrix);
+
+      return this;
+    }
+
+    return originalDrawShape.call(this, shape);
+  };
 }
