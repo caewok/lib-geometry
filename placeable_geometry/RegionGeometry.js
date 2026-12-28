@@ -21,6 +21,7 @@ import { Point3d } from "../3d/Point3d.js";
 import { gridUnitsToPixels } from "../util.js";
 import { Polygons3d } from "../3d/Polygon3d.js";
 import { CutawayPolygon } from "../CutawayPolygon.js";
+import { ShapeBuilder } from "../ShapeBuilder.js";
 
 
 /**
@@ -105,12 +106,7 @@ export class RegionGeometry extends PlaceableGeometry {
    * @param {RegionShape} regionShape
    * @returns {PIXI.Polygon[]}
    */
-  regionShapePolygons(regionShape) {
-    if ( regionShape.type !== "polygon" ) return regionShape.polygons;
-    const ClipperPaths = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths;
-    const cPaths = ClipperPaths.fromPolygons(regionShape.polygons);
-    return cPaths.simplifyPolygons().toPolygons();
-  }
+  regionShapePolygons(regionShape) { return ShapeBuilder.polygonsFromRegionShape(regionShape); }
 
   /**
    * Is this shape currently restricted by walls?
@@ -122,7 +118,7 @@ export class RegionGeometry extends PlaceableGeometry {
     if ( !regionD._shapeConstraints ) return false;
     const restrictionBounds = regionD._shapeConstraints.map(constraintArr => new PIXI.Polygon(constraintArr));
     for ( const r of restrictionBounds ) {
-      for ( const poly of regionShape.polygons ) {
+      for ( const poly of ShapeBuilder.polygonsFromRegionShape(regionShape) ) {
         if ( poly.overlaps(r) ) return true;
       }
     }
@@ -217,7 +213,7 @@ export class RegionGeometry extends PlaceableGeometry {
     const regionShape = this.regionShapes[i];
     const baseMethod = (this.constructor.shapeIsGridConstrained(regionShape)
       || this.constructor.shapeIsWallRestricted(regionShape, regionD))
-      ? "_instantiateRestrictedBaseShape" : "_instantiateBasicBaseShape";
+      ? "_instantiatePolygonBaseShape" : "_instantiateBasicBaseShape";
     const out = this[baseMethod](id, regionShape);
     if ( regionShape.hole ) out.reverseOrientation();
     return out;
@@ -294,12 +290,8 @@ export class RegionGeometry extends PlaceableGeometry {
    * @param {RegionShapeData} regionShape
    * @returns {GeometricPrimitive}
    */
-  _instantiateRestrictedBaseShape(id, regionShape) {
-    let polys = this.regionShapePolygons(regionShape);
-    const constraints = this.placeableDocument._shapeConstraints;
-    if ( constraints?.length ) {
-      polys = this.#intersectConstraints(polys, constraints.map(arr => new PIXI.Polygon(arr)));
-    }
+  _instantiatePolygonBaseShape(id, regionShape) {
+    const polys = this._footprint(regionShape);
 
     let opts = this._shapeDimensions(regionShape);
     if ( regionShape.type === "ring" ) opts = opts.outer;
@@ -359,13 +351,7 @@ export class RegionGeometry extends PlaceableGeometry {
       case "grid":
       case "token":
 
-      default: { /* eslint-disable-line no-fallthrough */
-        const opts = this._shapeDimensions(regionShape);
-        const polys = this.regionShapePolygons(regionShape);
-        if ( polys.length > 1 || !polys.length ) console.warn("RegionGeometry|More polygons than expected");
-        out = ExtrudedPolygonPrimitive.fromPolygon(id, polys[0], opts);
-        break;
-      }
+      default: return this._instantiatePolygonBaseShape(id, regionShape);
     }
     if ( regionShape.hole ) out.reverseOrientation();
     return out;

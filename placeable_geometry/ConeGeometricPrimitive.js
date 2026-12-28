@@ -38,7 +38,7 @@ export class ConePrimitive extends ExtrudedPolygonPrimitive {
   /**
    * Cone built from a single triangle or a triangle + arc or half-circle.
    */
-  static create(id, angle, { curvature = "rounded", density } = {}) {
+  static create(id, angle, { curvature = "round", density } = {}) {
     const rotation = 0;
     const theta = Math.toRadians(angle);
     const radius = 1;

@@ -152,11 +152,14 @@ export class ShapeBuilder {
     using anchorPt = anchor ? anchor.clone() : polygon.center;
     const c = this.#snap(Math.cos(angle));
     const s = this.#snap(Math.sin(angle));
-    const { x: ax, y: ay } = anchorPt;
-    return this.#map(polygon, out, (x, y) => {
-      const dx = x - ax;
-      const dy = y - ay;
-      return { x: ax + (dx * c) - (dy * s), y: ay + (dx * s) + (dy * c) };
+    using delta = PIXI.Point.tmp;
+    using mapPt = PIXI.Point.tmp; // Map only needs a temporary point.
+    return this.#map(polygon, out, pt => {
+      tmpPt.subtract(anchorPt, delta);
+      return mapPt.set(
+        ax + (delta.x * c) - (delta.y * s),
+        ay + (delta.x * s) + (delta.y * c),
+      );
     });
   }
 
@@ -164,16 +167,16 @@ export class ShapeBuilder {
    * Translate a polygon by the vector from the anchor to a destination.
    * That is, a polygon point located at the anchor ends up at the destination.
    * @param {PIXI.Polygon} polygon
-   * @param {object} destination      Ending location of the move
-   * @param {object} [anchor]         Starting location of the move. Defaults to the polygon centroid.
+   * @param {PIXI.Point} destination      Ending location of the move
+   * @param {PIXI.Point} [anchor]         Starting location of the move. Defaults to the polygon centroid.
    * @param {PIXI.Polygon} [out]
    * @returns {PIXI.Polygon}
    */
   static translateFromPoint(polygon, destination, anchor, out) {
     using anchorPt = anchor ? anchor.clone() : polygon.center;
-    const dx = destination.x - anchorPt.x;
-    const dy = destination.y - anchorPt.y;
-    return this.#map(polygon, out, (x, y) => ({ x: x + dx, y: y + dy }));
+    using delta = destination.subtract(anchorPt);
+    using tmpPt = PIXI.Point.tmp;
+    return this.#map(polygon, out, pt => pt.add(delta, tmpPt));
   }
 
   /**
@@ -187,8 +190,14 @@ export class ShapeBuilder {
    */
   static scaleFromPoint(polygon, scaleX, scaleY = scaleX, anchor, out) {
     using anchorPt = anchor ? anchor.clone() : polygon.center;
+    using scale = PIXI.Point.tmp.set(scaleX, scaleY);
     const { x: ax, y: ay } = anchorPt;
-    return this.#map(polygon, out, (x, y) => ({ x: ax + ((x - ax) * scaleX), y: ay + ((y - ay) * scaleY) }));
+    using delta = PIXI.Point.tmp;
+    using mapPt = PIXI.Point.tmp;
+    return this.#map(polygon, out, pt => {
+      pt.subtract(anchorPt, delta).multiply(scale, delta);
+      return pt.add(delta, mapPt); // Map only needs a temporary point.
+    });
   }
 
   // ----- NOTE: From Region Shapes ----- //
@@ -206,18 +215,37 @@ export class ShapeBuilder {
    * @returns {(PIXI.Polygon|PIXI.Circle|Ellipse|PIXI.Polygon)[]}
    */
   static fromRegionShape(shapeData) {
-    switch ( shapeData.type ) {
-      case "cone": return this.fromConeShape(shapeData);
-      case "rectangle": return this.fromRectangleShape(shapeData);
-      case "circle": return this.fromCircleShape(shapeData);
-      case "ellipse": return this.fromEllipseShape(shapeData);
-      case "line": return this.fromLineShape(shapeData);
-      case "emanation": return this.fromEmanationShape(shapeData);
-      case "polygon": return this.fromPolygonShape(shapeData);
-      case "grid": return this.fromGridShape(shapeData);
-      case "ring": return this.fromRingShape(shapeData);
-      default: throw Error("ShapeBuilder.fromRegionShape|Shape not recognized.");
+    try {
+      switch ( shapeData.type ) {
+        case "cone": return this.fromConeShape(shapeData);
+        case "rectangle": return this.fromRectangleShape(shapeData);
+        case "circle": return this.fromCircleShape(shapeData);
+        case "ellipse": return this.fromEllipseShape(shapeData);
+        case "line": return this.fromLineShape(shapeData);
+        case "emanation": return this.fromEmanationShape(shapeData);
+        case "polygon": return this.fromPolygonShape(shapeData);
+        case "grid": return this.fromGridShape(shapeData);
+        case "ring": return this.fromRingShape(shapeData);
+        // Let it throw error for now: case "token": return shapeData.polygons.map(p => p.clone())
+        default: throw Error("ShapeBuilder.fromRegionShape|Shape not recognized.");
+      }
+    } catch(err) {
+      console.error(err, { shapeData });
+      return shapeData.polygons.map(p => p.clone());
     }
+  }
+
+  /**
+   * Region shape as polygons. Solids are positive; inner holes are negative.
+   * The region shape's own `hole` flag is left to the caller.
+   * @returns {PIXI.Polygon[]} New polygons, safe to modify.
+   */
+  static polygonsFromRegionShape(shapeData, { density } = {}) {
+    const polys = this.fromRegionShape(shapeData)
+      .map(s => s instanceof PIXI.Polygon ? s : s.toPolygon({ density }))
+      .filter(p => p.points.length >= 6);
+    if ( polys.length === 1 && !polys[0].isPositive ) polys[0].reverseOrientation();
+    return polys;
   }
 
   /**
@@ -242,7 +270,8 @@ export class ShapeBuilder {
     const poly = new PIXI.Polygon(points);
     rotationRad ??= Math.toRadians(rotation || 0);
     if ( rotationRad ) this.rotateFromPoint(poly, rotationRad, undefined, poly);
-    return [poly];
+    const Paths = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths;
+    return Paths.fromPolygons([poly]).simplifyPolygons().toPolygons();
   }
 
   /**
@@ -524,7 +553,7 @@ export class ShapeBuilder {
     // If no radius, use the token shape as the base size.
     radius ??= gridUnitsToPixels(radiusGridded);
     if ( radius <= 0 ) {
-      if ( base.hole ) return new PIXI.Polygon();
+      if ( base.hole ) return [new PIXI.Polygon()];
       return foundry.data.PolygonTree.fromClipperPolyTree(base.clipperPolyTree).polygons;
     }
 
@@ -532,29 +561,27 @@ export class ShapeBuilder {
     const grid = gridBased ? canvas.scene.grid : canvas.scene.gridlessGrid;
     base = base.type === "token" ? base._getTokenShape() : base;
     const baseGrid = base.gridBased ? base.grid : base.gridlessGrid;
+    x ??= base.x;
+    y ??= base.y;
 
     // Circle
     if ( (base.type === "circle") && (baseGrid.isGridless === grid.isGridless)
       && (!grid.isSquare || ((grid.diagonals !== CONST.GRID_DIAGONALS.ALTERNATING_1)
       && (grid.diagonals !== CONST.GRID_DIAGONALS.ALTERNATING_2))) ) {
-      const distancePixels = grid.size / grid.distance;
-      x ??= base.x;
-      y ??= base.y;
-      return [grid.getCircle({x, y}, (base.radius + radius) / distancePixels)];
+      const range = pixelsToGridUnits(base.radius + radius);
+      return [new PIXI.Polygon(grid.getCircle({x, y}, range))];
     }
 
     let minkowskiSum;
 
     // Euclidean ellipse.
+
     if ( (base.type === "ellipse") && baseGrid.isGridless && grid.isGridless ) {
-      x ??= base.x;
-      y ??= base.y;
       if ( typeof rotationRad === "undefined" ) {
-        if ( typeof rotation === "undefined" ) rotationRad = Math.toDegrees(base.rotation || 0);
+        if ( typeof rotation === "undefined" ) rotationRad = Math.toRadians(base.rotation || 0);
         else rotationRad = Math.toRadians(rotation || 0);
       }
 
-      rotation ??= rotationRad ?? base.rotation;
       const r1 = base.radiusX;
       const r2 = base.radiusY;
       const r3 = radius;
@@ -580,10 +607,14 @@ export class ShapeBuilder {
 
     // Rounded rectangle / line
     else if ( (base.type === "rectangle") || (base.type === "line") ) {
-      const distancePixels = grid.size / grid.distance;
-      const range = radius / distancePixels;
-      const poly = this.translateFromPoint(base.polygons[0], { x, y });
+      const range = pixelsToGridUnits(radius);
+      using origin = PIXI.Point.tmp.set(x, y);
+      const poly = this.translateFromPoint(base.polygons[0], origin);
       const [x0, y0, x1, y1, x2, y2, x3, y3] = poly.points;
+      if ( typeof rotation === "undefined" ) {
+        if ( typeof rotationRad === "undefined" ) rotation = base.rotation || 0;
+        else rotation = Math.toDegrees(rotationRad || 0);
+      }
       minkowskiSum = [
         ...grid.getCone({x: x0, y: y0}, range, rotation + 225, 90).slice(1),
         ...grid.getCone({x: x1, y: y1}, range, rotation + 315, 90).slice(1),
@@ -594,7 +625,7 @@ export class ShapeBuilder {
 
     // Any other shape type
     else {
-      const tokenPath = base.clipperPaths[0]; // TODO: Translate this by x,y?
+      const tokenPath = base.clipperPaths[0];
       const distancePixels = grid.size / grid.distance;
       const range = radius / distancePixels;
 
@@ -694,7 +725,7 @@ export class ShapeBuilder {
     radiusGridded ??= pixelsToGridUnits(radius);
     innerWidthGridded ??= pixelsToGridUnits(innerWidth);
     outerWidthGridded ??= pixelsToGridUnits(outerWidth);
-    return grid.getRing({ x, y }, radiusGridded, innerWidthGridded, outerWidthGridded);
+    return grid.getRing({ x, y }, radiusGridded, innerWidthGridded, outerWidthGridded).map(arr => new PIXI.Polygon(arr));
   }
 
   // ----- NOTE: Cone helpers ----- //
@@ -822,7 +853,7 @@ export class ShapeBuilder {
     out.points.length = n;
     let i = 0;
     for ( const pt of polygon.iteratePoints() ) {
-      const res = fn(pt.x, pt.y);
+      const res = fn(pt);
       out.points[i++] = res.x;
       out.points[i++] = res.y;
     }
