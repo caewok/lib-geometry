@@ -9,7 +9,6 @@ foundry,
 export const PATCHES = {};
 PATCHES.PIXI = {};
 
-import { AABB2d } from "../AABB.js";
 import { lineSegmentCrosses } from "../util.js";
 import { CutawayPolygon } from "../CutawayPolygon.js";
 import { Segment } from "../Segment.js";
@@ -206,10 +205,11 @@ function isSegmentEnclosed(segment, { epsilon = 1e-08 } = {}) {
 
 /**
  * Iterate over the polygon's edges in order.
- * @param {object} [options]
- * @param {boolean} [close]   If true, return last point --> first point as edge
- * @returns { a: PIXI.Point, b: PIXI.Point }  Return an object for each edge.
+ * @param {object} [opts]
+ * @param {boolean} [opts.close] If true, return last point --> first point as edge
+ * @yields { Segment<PIXI.Point> }  Return an object for each edge.
  * Edges link, such that edge0.a === edge.1.b. If close === true, the first point will be reused.
+ * Yielded Points are temporary; clone to keep.
  */
 function* iterateEdges({ close = true } = {}) {
   const ln = this.points.length;
@@ -518,7 +518,7 @@ function envelops(shape) {
   if ( shape.is("PIXI.Polygon") ) { return this._envelopsPolygon(shape); }
   if ( shape.is("PIXI.Point") ) { return this._envelopsPoint(shape); }
   if ( shape.toPolygon) return this._envelopsPolygon(shape.toPolygon());
-  console.warn("overlaps|shape not recognized.", shape);
+  console.warn("envelops|shape not recognized.", shape);
   return false;
 }
 
@@ -528,34 +528,38 @@ function envelops(shape) {
  * @param {PIXI.Point} pt     Point to test
  * @returns {boolean}
  */
-function _envelopsPoint(pt) {
-  const { lineSegmentIntersects, orient2dFast } = foundry.utils;
-  using aabb = new AABB2d();
-  using rightPt = PIXI.Point.tmp.set(Number.MAX_SAFE_INTEGER, pt.y);
+function _envelopsPoint(pt, { epsilon = 1e-08 } = {}) {
+  const epsilon2 = epsilon ** 2;
   let inside = false;
+  let distSq = 0;
 
-  // Iterate through each edge.
-  for ( const edge of this.iterateEdges() ) {
-    if ( orient2dFast(edge.a, edge.b, pt).almostEqual(0) ) {
-      // Collinear. Determine if within bounds.
-      AABB2d.fromEdge(edge, aabb);
-      if ( aabb.containsPoint(pt) ) return false; // On the border.
+  const ptsArr = PIXI.Point.createN(3);
+  const [ba, pa, proj] = ptsArr;
+  try {
+    for ( const edge of this.iterateEdges() ) {
+      const { a, b } = edge.
 
-      // If horizontal and to the right of the point, skip.
-      // As if we count each endpoint, which would be inside = !!inside.
-      // (Line segment intersection will treat as no intersection.)
-      // The edge before will intersect as will the edge after.
-      // Per below ray casting, we will skip the edge before.
-      // Note, we already know the edge is collinear with the point.
-      if ( edge.a.y.almostEqual(edge.b.y) && edge.a.x > pt.x ) continue;
+      // Boundary check (on vertex or segment within epsilon).
+      b.subtract(a, ba);
+      pt.subtract(a, pa);
+      const lenSq = ba.dot2();
+      if ( lenSq.almostEqual(0) ) distSq = pa.dot2();
+      else {
+        const t = Math.max(0, Math.min(1, pa.dot(ba) / lenSq));
+        a.add(ba.multiplyScalar(t, proj), proj);
+        pt.subtract(proj, proj);
+        distSq = proj.dot2();
+      }
+      if ( distSq <= epsilon2 ) return false;
+
+      // Half-open scanline raycast to ∞ along y = py.
+      if ( (a.y > pt.y) !== (b.y > pt.y) ) { // Straddles y.
+        const xIntersect = a.x + ((pt.y - a.y) * (b.x - a.x) / (b.y - a.y));
+        if ( pt.x < xIntersect ) inside = !inside;
+      }
     }
-
-    // Ray casting (Jordan Curve Theorem).
-    // Shoot imaginary point from the point to the right.
-    // Toggle inside every time the ray crosses the edge.
-    // Don't double count the same endpoint when switching from one edge to another
-    if ( lineSegmentIntersects(edge.a, edge.b, pt, rightPt) &&
-         !(edge.b.y.almostEqual(pt.y) && edge.b.x > pt.x) ) inside = !inside;
+  } finally {
+    ptsArr.forEach(pt => pt.release());
   }
   return inside;
 }
