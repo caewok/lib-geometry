@@ -155,10 +155,10 @@ export class ShapeBuilder {
     using delta = PIXI.Point.tmp;
     using mapPt = PIXI.Point.tmp; // Map only needs a temporary point.
     return this.#map(polygon, out, pt => {
-      tmpPt.subtract(anchorPt, delta);
+      pt.subtract(anchorPt, delta);
       return mapPt.set(
-        ax + (delta.x * c) - (delta.y * s),
-        ay + (delta.x * s) + (delta.y * c),
+        anchorPt.x + (delta.x * c) - (delta.y * s),
+        anchorPt.y + (delta.x * s) + (delta.y * c),
       );
     });
   }
@@ -588,8 +588,8 @@ export class ShapeBuilder {
       const maxR = Math.max(r1, r2) + r3;
       const n = Math.max(Math.ceil(Math.PI / Math.acos(Math.max(maxR - 0.25, 0) / maxR)), 4);
       const points = new Array(n);
-      const cos = Math.cos(rotation);
-      const sin = Math.sin(rotation);
+      const cos = Math.cos(rotationRad);
+      const sin = Math.sin(rotationRad);
       for ( let i = 0, j = 0; i < n; i++ ) {
         const a = 2 * Math.PI * (i / n);
         const c = Math.cos(a);
@@ -602,7 +602,7 @@ export class ShapeBuilder {
         points[j++] = x + ((cos * dx) - (sin * dy));
         points[j++] = y + ((sin * dx) + (cos * dy));
       }
-      minkowskiSum = points;
+      return [new PIXI.Polygon(points)];
     }
 
     // Rounded rectangle / line
@@ -615,12 +615,12 @@ export class ShapeBuilder {
         if ( typeof rotationRad === "undefined" ) rotation = base.rotation || 0;
         else rotation = Math.toDegrees(rotationRad || 0);
       }
-      minkowskiSum = [
+      return [new PIXI.Polygon([
         ...grid.getCone({x: x0, y: y0}, range, rotation + 225, 90).slice(1),
         ...grid.getCone({x: x1, y: y1}, range, rotation + 315, 90).slice(1),
         ...grid.getCone({x: x2, y: y2}, range, rotation + 45, 90).slice(1),
         ...grid.getCone({x: x3, y: y3}, range, rotation + 135, 90).slice(1)
-      ];
+      ])];
     }
 
     // Any other shape type

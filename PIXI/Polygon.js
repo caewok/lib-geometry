@@ -1224,7 +1224,7 @@ function pointsLattice({ spacing = 1, startAtEdge = false } = {}) {
 /**
  * Compute a point guaranteed to lie inside a simple polygon (convex or concave)
  * Unlike a vertex-average or area-weighted centroid, this cannot fall outside the ring.
- * @returns {PIXI.Point}
+ * @returns {PIXI.Point|null}
  */
 function interiorPoint() {
   // Pick a scanline y that doesn't pass exactly through a vertex to avoid degenerate crossings.
@@ -1240,6 +1240,7 @@ function interiorPoint() {
 
   // Slowly move y until it misses the vertex.
   let y = (yMin + yMax) / 2;
+  if ( !Number.isFinite(y) ) return null;
   const eps = (yMax - yMin) * 1e-06 || 1e-06;
   while ( vertexYs.has(y) ) y += eps;
 
