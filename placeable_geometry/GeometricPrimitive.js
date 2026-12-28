@@ -348,7 +348,7 @@ export class GeometricPrimitive {
     const version = this.worldVersion;
     if ( version !== this.#worldMatrixVersion ) {
       const local = this.modelMatrix.model;
-      this.#worldMatrix = this.parent ? this.parent.worldMatrix.multiply4x4(local) : local;
+      this.#worldMatrix = this.parent ? local.worldMatrix.multiply4x4(this.parent.worldMatrix) : local;
       this.#worldMatrixVersion = version;
     }
     return this.#worldMatrix;

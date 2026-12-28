@@ -491,24 +491,19 @@ export class ExtrudedPolygonPrimitiveWithHoles extends ExtrudedPolygonPrimitive 
     };
 
     // Because the bottom face is parallel to XY plane, we can just drop the Z axis.
-    let cutaways = [];
+    // Slice every ring at the shape's own height, then subtract the hole slices from the solid slices.
+    const solidRole = bottomFace.polygons[0].isHole; // The first ring is always a solid.
+    const solidCuts = [];
+    const holeCuts = [];
     for ( const poly of bottomFace.polygons ) {
-      const poly2d = poly.toPolygon2d().cutaway(start, end, opts);
-      if ( poly2d ) cutaways.push(...poly2d);
+      const cuts = poly.toPolygon2d().cutaway(start, end, { ...opts, isHole: false });
+      (poly.isHole === solidRole ? solidCuts : holeCuts).push(...cuts);
     }
-    if ( !cutaways.length ) return [];
+    if ( !solidCuts.length ) return [];
 
-    // Use Clipper to union the cutaways. Holes go straight through, leaving 1+ solid polygons.
-    // Must convert from distance squared to ensure correct intersections of any diagonals.
-    // For this basic ExtrudedPolygonPrimitiveWithHoles, no diagonals should exist.
-    // (Flat top + flat bottom + vertical sides ==> rectangle cutaways)
-    const paths = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths.fromPolygons(cutaways);
-    const out = paths
-      .union()
-      .clean()
-      .toPolygons();
-
-    cutaways = out.map(poly => CutawayPolygon.fromPolygon(poly, start, end));
+    const ClipperPaths = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths;
+    const cutaways = ClipperPaths.diffPolygons(solidCuts, holeCuts)
+      .map(poly => CutawayPolygon.fromPolygon(poly, start, end));
 
     return this._orientCutaways(cutaways);
   }
