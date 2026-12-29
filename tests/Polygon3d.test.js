@@ -81,7 +81,12 @@ describe("3D Geometry Intersections", () => {
 
     it("should return a coplanar object when the polygon is on the plane", () => {
       const result = polyXY.intersectPlane(polyXY.plane);
-      expect(result.equals([...polyXY.iterateEdges()])).to.be.true;
+      const expected = [...polyXY.iterateEdges()];
+      expect(result.length === expected.length).to.be.true;
+      for ( let i = 0; i < result.length; i += 1 ) {
+        expect(result[i].a.equals(expected[i].a)).to.be.true;
+        expect(result[i].b.equals(expected[i].b)).to.be.true;
+      }
     });
   });
 
