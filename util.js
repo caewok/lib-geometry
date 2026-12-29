@@ -1372,7 +1372,7 @@ export function calculateEvenlySpacedValues(min, max, spacer) {
 // For "almost" methods, use ≤ and ≥ so that they return true when epsilon === 0.
 function _almostLessThan(b, epsilon = 1e-06) { return this <= (b + epsilon); }
 
-function _almostGreaterThan(b, epsilon = 1e-06) { return this => (b - epsilon); }
+function _almostGreaterThan(b, epsilon = 1e-06) { return this >= (b - epsilon); }
 
 function _almostBetween(min, max, epsilon = 1e-06) {
   return this.almostLessThan(max, epsilon) && this.almostGreaterThan(min, epsilon);
