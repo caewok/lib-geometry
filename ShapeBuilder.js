@@ -191,7 +191,6 @@ export class ShapeBuilder {
   static scaleFromPoint(polygon, scaleX, scaleY = scaleX, anchor, out) {
     using anchorPt = anchor ? anchor.clone() : polygon.center;
     using scale = PIXI.Point.tmp.set(scaleX, scaleY);
-    const { x: ax, y: ay } = anchorPt;
     using delta = PIXI.Point.tmp;
     using mapPt = PIXI.Point.tmp;
     return this.#map(polygon, out, pt => {
@@ -345,34 +344,84 @@ export class ShapeBuilder {
    * @returns {PIXI.Polygon}
    */
   static fromConeShape({
-    x, y,
-    curvature = "round",
-    gridBased = false,
-    density,
+      x, y,
+      curvature = "round",
+      gridBased = false,
+      density,
 
-    // Grid units, degrees
-    angle,
-    radiusGridded,
-    rotation,
+      // Grid units, degrees
+      angle,
+      radiusGridded,
+      rotation,
 
-    // Pixel units, radians
-    angleRad,
-    rotationRad,
-    radius,
-  } = {}) {
+      // Pixel units, radians
+      angleRad,
+      rotationRad,
+      radius,
+    } = {}) {
+
+    angle ??= (typeof angleRad === "undefined") ? 60 : Math.toDegrees(angleRad);
+    rotation ??= Math.toDegrees(rotationRad ?? 0);
+    angleRad ??= Math.toRadians(angle);
+    rotationRad ??= Math.toRadians(rotation);
+    radius ??= gridUnitsToPixels(radiusGridded);
+    if ( radius <= 0 || angle <= 0 ) return [];
+
+    // Foundry treats a semicircle of 180° or more as a round cone.
+    if ( curvature === "semicircle" && angle >= 180 ) curvature = "round";
 
     using apex = PIXI.Point.tmp.set(x, y);
-    if ( gridBased ) {
-      radiusGridded ??= pixelsToGridUnits(radius);
-      rotation ??= Math.toDegrees(rotationRad || 0);
-      angle ??= Math.toDegrees(angleRad || Math.PI / 3);
-      return [new PIXI.Polygon(canvas.grid.getCone(apex, radiusGridded, rotation, angle))];
-    } else {
-      radius ??= gridUnitsToPixels(radiusGridded);
-      angleRad ??= Math.toRadians(angle || 60);
-      rotationRad ??= Math.toRadians(rotation || 0);
+
+    // As in ConeShapeData#_createRay, the center ray of a gridded flat or semicircle cone
+    // follows grid rules. Take its true length and direction.
+    const grid = canvas.scene.grid;
+    if ( gridBased && !grid.isGridless && curvature !== "round" ) {
+      const tip = grid.getTranslatedPoint({ x, y }, rotation, pixelsToGridUnits(radius));
+      radius = Math.hypot(tip.x - x, tip.y - y);
+      rotationRad = Math.atan2(tip.y - y, tip.x - x);
+    }
+
+    // Flat cones are a triangle. Gridless cones use our own construction.
+    if ( curvature === "flat" || !gridBased ) {
       return [this.construct2dConeShape(apex, radius, angleRad, rotationRad, curvature, density)];
     }
+
+    if ( curvature === "semicircle" ) {
+      return [this._griddedSemicircleCone(apex, radius, angleRad, rotationRad, rotation)];
+    }
+
+    const points = grid.getCone({ x, y }, pixelsToGridUnits(radius), rotation, angle);
+    return [new PIXI.Polygon(points)];
+  }
+
+  /**
+   * Semicircle cone following grid rules, as in ConeShapeData#_createClipperPolyTree.
+   * @param {PIXI.Point} apex       Origin of the cone
+   * @param {number} radius         Pixels from the apex to the far point of the arc
+   * @param {number} angleRad       Cone angle, in radians; less than π
+   * @param {number} rotationRad    Cone rotation, in radians
+   * @param {number} rotation       Cone rotation, in degrees
+   * @returns {PIXI.Polygon}
+   */
+  static _griddedSemicircleCone(apex, radius, angleRad, rotationRad, rotation) {
+    const grid = canvas.scene.grid;
+
+    // Slope of Foundry's intersecting line; 1 (45°) except on hex grids.
+    let k = 1;
+    if ( grid.isHexagonal ) {
+      const v = grid.getTranslatedPoint({ x: 0, y: 0 }, rotation, 1);
+      const w = grid.getTranslatedPoint({ x: 0, y: 0 }, rotation + 90, 1);
+      k = Math.hypot(v.x, v.y) / Math.hypot(w.x, w.y);
+    }
+
+    using tip = apex.fromAngle(rotationRad, radius);
+    using center = apex.fromAngle(rotationRad, radius / (1 + (k * Math.tan(angleRad / 2))));
+
+    // The arc radius is measured with the grid's distance rules, in grid units.
+    const distance = grid.measurePath([center, tip]).distance;
+    const points = grid.getCone({ x: center.x, y: center.y }, distance, rotation, 180);
+    if ( points.length ) points[0] = { x: apex.x, y: apex.y };
+    return new PIXI.Polygon(points);
   }
 
   /**
@@ -725,7 +774,14 @@ export class ShapeBuilder {
     radiusGridded ??= pixelsToGridUnits(radius);
     innerWidthGridded ??= pixelsToGridUnits(innerWidth);
     outerWidthGridded ??= pixelsToGridUnits(outerWidth);
-    return grid.getRing({ x, y }, radiusGridded, innerWidthGridded, outerWidthGridded).map(arr => new PIXI.Polygon(arr));
+    const [inner, outer] = grid.getRing({ x, y }, radiusGridded, innerWidthGridded, outerWidthGridded)
+      .map(arr => new PIXI.Polygon(arr));
+
+    // Foundry returns both as positive. The inner ring must be negative to act as a hole.
+    if ( !outer || outer.points.length < 6 ) return [];
+    if ( !inner || inner.points.length < 6 ) return [outer]; // No hole, e.g., zero inner radius.
+    if ( inner.isPositive ) inner.reverseOrientation();
+    return [outer, inner];
   }
 
   // ----- NOTE: Cone helpers ----- //
