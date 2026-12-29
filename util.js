@@ -1367,14 +1367,18 @@ export function calculateEvenlySpacedValues(min, max, spacer) {
   return result;
 }
 
-function _almostLessThan(b, epsilon = 1e-06) { return this < (b + epsilon); }
+// Note that passing a negative epsilon here reverses the methods.
+// For shape tests (e.g., polygon), keep epsilon in distance pixel coordinates.
+// For "almost" methods, use ≤ and ≥ so that they return true when epsilon === 0.
+function _almostLessThan(b, epsilon = 1e-06) { return this <= (b + epsilon); }
 
-function _almostGreaterThan(b, epsilon = 1e-06) { return this > (b - epsilon); }
+function _almostGreaterThan(b, epsilon = 1e-06) { return this => (b - epsilon); }
 
 function _almostBetween(min, max, epsilon = 1e-06) {
   return this.almostLessThan(max, epsilon) && this.almostGreaterThan(min, epsilon);
 }
 
+// For "strictly" methods, we don't want x ~< x to return true when epsilon === 0.  Keep "<" and ">".
 function _strictlyLessThan(b, epsilon = 1e-06) { return this < (b - epsilon); }
 
 function _strictlyGreaterThan(b, epsilon = 1e-06) { return this > (b + epsilon); }
