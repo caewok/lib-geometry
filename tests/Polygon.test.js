@@ -203,9 +203,9 @@ describe("PIXI.Polygon Extensions", () => {
   describe("viewablePoints()", () => {
     it("should return only external points from a specific origin", () => {
       const origin = { x: -50, y: 50 };
-      const viewable = square.viewablePoints(origin);
-      // From the left, we should see at least two points (0,0 and 0,100)
-      expect(viewable.length).to.be.at.least(2);
+      // From the left, we should see two points (0,0 and 0,100)
+      const viewable = square.viewablePoints({ x: -50, y: 50 });
+      expect(viewable.map(p => [p.x, p.y])).to.deep.equal([[0, 100], [0, 0]]);
     });
 
     it("should return all points if origin is inside", () => {

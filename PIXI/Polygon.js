@@ -847,7 +847,7 @@ function scale(scaleX, scaleY, out) {
     outPts[i] = pts[i] * scaleX;
     outPts[i+1] = pts[i + 1] * scaleY;
   }
-  out._isPositive = (scaleX * scale) < 0 ? undefined : this._isPositive; // Winding flips when scale is negative.
+  out._isPositive = (scaleX * scaleY) < 0 ? undefined : this._isPositive; // Winding flips when scale is negative.
   if ( this.bounds ) out.bounds = out.getBounds(); // Bounds will have changed due to translate
   return out;
 }
@@ -886,7 +886,7 @@ function centerScale(scaleX = 1, scaleY = 1, out) {
  * @returns {Array}
  */
 function wrapslice(arr, start, end) {
-  return end < start
+  return end <= start
     ? arr.slice(start).concat(arr.slice(0, end))
     : arr.slice(start, end);
 }
@@ -976,12 +976,12 @@ function viewablePoints(origin, { returnKeys = false, outermostOnly = false } = 
   for ( let i = 0; i < nPoints; i += 1 ) {
     const pt = pts[i];
     const angle = PIXI.Point.angleBetween(center, origin, pt);
-    if ( !cwPt || testMaxCWAngle(pt, origin, center, angle, maxCWAngle, cwPt) ) {
+    if ( testMaxCWAngle(pt, origin, center, angle, maxCWAngle, cwPt) ) {
       cwPt = pt;
       maxCWAngle = angle;
       cwIdx = i;
     }
-    if ( !ccwPt || testMaxCCWAngle(pt, origin, center, angle, maxCCWAngle, ccwPt) ) {
+    if ( testMaxCCWAngle(pt, origin, center, angle, maxCCWAngle, ccwPt) ) {
       ccwPt = pt;
       maxCCWAngle = angle;
       ccwIdx = i;
