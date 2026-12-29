@@ -217,15 +217,16 @@ describe("3D Geometry Intersections", () => {
       const b = new Point3d(1, 0, 0);
       const c = new Point3d(0, 1, 0);
       const tri = Triangle3d.from3Points(a, b, c);
-      tri.normal = { x: 0, y: 0, z: 1 };
 
       const vertices = tri.toVertices({ addNormals: true });
       expect(vertices).to.be.an.instanceOf(Float32Array);
       expect(vertices.length).to.equal(18);
-      expect(Array.from(vertices)).to.deep.equal([
-        0, 0, 0, 0, 0, 1,
-        1, 0, 0, 0, 0, 1,
-        0, 1, 0, 0, 0, 1
+
+      // Adding 0 turns -0 into 0 for the comparison.
+      expect(Array.from(vertices, v => v + 0)).to.deep.equal([
+        0, 0, 0, 0, 0, -1,
+        1, 0, 0, 0, 0, -1,
+        0, 1, 0, 0, 0, -1,
       ]);
     });
 
