@@ -70,8 +70,8 @@ function _calculateAverageVertexCentroid(out) {
 
   // If less than three points, return best approximation.
   if ( this.points.length === 0 ) return out.set(0, 0);
-  if ( this.points.length === 1 ) return this.iteratePoints().next().value.clone(out);
-  if ( this.points.length === 2 ) return PIXI.Point.midPoint(
+  if ( this.points.length === 2 ) return this.iteratePoints().next().value.clone(out);
+  if ( this.points.length === 4 ) return PIXI.Point.midPoint(
       this.iteratePoints().next().value,
       this.iteratePoints().next().value
     ).clone(out);
@@ -307,7 +307,6 @@ function linesCross(lines) {
     for ( const line of lines ) {
       if ( lineSegmentCrosses(edge.a, edge.b, line.a, line.b) ) return true;
     }
-    edge.a.release(); // B will later be set to A, so don't release it.
   }
   return false;
 }
@@ -365,7 +364,7 @@ function lineSegmentIntersects(a, b, { inside = false, isConvex = false } = {}) 
  *   If intersections returned, the t of each intersection is the distance along the a|b segment.
  */
 function segmentIntersections(a, b, { indices = false, tangents = true } = {}) {
-  const edges = this.iterateEdges();
+  const edges = [...this.iterateEdges()];
   const ixIndices = [];
   const ixs = [];
   edges.forEach((edge, i) => {
@@ -447,47 +446,100 @@ function _isTangentIntersection(a, b, edges, ix, i) {
 
 
 /**
- * Get all the points for this polygon between two points on the polygon
- * Points are clockwise from a to b.
- * @param { Point } a
- * @param { Point } b
- * @param {object} [options]    Optional parameters
- * @param {object[]} [options.edges]  Array of edges for this polygon, from this.iterateEdges.
- * @return { PIXI.Point[]}
+ * Walk the polygon boundary between the places where segment a|b meets it.
+ * The walk starts at the meeting point closest to a, ends at the one closest to b,
+ * and always runs clockwise on screen (positive orientation).
+ * @param {PIXI.Point} a     Endpoint of the segment
+ * @param {PIXI.Point} b     Other endpoint of the segment
+ * @param {object} [options]
+ * @param {number} [options.epsilon=1e-06]    Distance tolerance, in pixels
+ * @returns {PIXI.Point[]}  New points: start, intervening vertices, end.
+ *   Start and end have a t0 property (position along a|b).
+ *   Empty if a|b does not meet the boundary; one point if it meets it at only one place.
  */
-function pointsBetween(a, b) {
-  const edges = [...this.iterateEdges()];
-  const ixIndices = this.segmentIntersections(a, b, { indices: true });
+function pointsBetween(a, b, { epsilon = 1e-06 } = {}) {
+  const coords = this.points;
+  let ln = coords.length;
 
-  // A is the closest ix
-  // B is the further ix
-  // Anything else can be ignored
-  let ixA = { t: Number.POSITIVE_INFINITY };
-  let ixB = { t: Number.NEGATIVE_INFINITY };
-  ixIndices.forEach(ix => {
-    if ( ix.t < ixA.t ) ixA = ix;
-    if ( ix.t > ixB.t ) ixB = ix;
-  });
+  // Ignore a repeated closing point.
+  if ( ln >= 4
+    && Math.hypot(coords[0] - coords[ln - 2], coords[1] - coords[ln - 1]) <= epsilon ) ln -= 2;
+  const n = ln / 2;
+  if ( n < 3 ) return [];
 
-  // Start at ixA, and get intersection point at start and end
-  const out = [];
-  const startEdge = edges[ixA];
-  const startIx = foundry.utils.lineLineIntersection(startEdge.a, startEdge.b, a, b);
-  out.push(_ixToPoint(startIx));
-  if ( !startEdge.b.almostEqual(startIx) ) out.push(startEdge.b);
+  // Ignore very small a|b segments.
+  using r = PIXI.Point.tmp.set(b.x - a.x, b.y - a.y); // Avoid 3d points issues.
+  const rLen = r.magnitude();
+  if ( rLen <= epsilon ) return []; // Length between a and b.
 
-  const ln = edges.length;
-  for ( let i = startIx + 1; i < ln; i += 1 ) out.push(edges[i].b);
+  // Vertices in positive (clockwise on screen) order.
+  const verts = [...this.isPositive ? this.iteratePoints() : this.reverseIteratePoints()];
 
-  if ( ixB < ixA ) {
-    // Must circle around to the starting edge
-    for ( let i = 0; i < ixB; i += 1 ) out.push(edges[i].b);
+  // Find the first and last places along a|b that touch the boundary.
+  // u is the position on the boundary: edge index + fraction along that edge.
+  let first = null;
+  let last = null;
+  const tTol = epsilon / rLen;
+  const addHit = (i, s, t, sTol) => {
+    if ( t < -tTol || t > 1 + tTol || s < -sTol || s > 1 + sTol ) return;
+    if ( s <= sTol ) s = 0;
+    else if ( s >= 1 - sTol ) { s = 0; i += 1; } // Start of the next edge.
+    i %= n;
+    const p = verts[i];
+    const q = verts[(i + 1) % n];
+    const hit = {
+      u: i + s,
+      t: Math.min(Math.max(t, 0), 1),
+      x: p.x + ((q.x - p.x) * s),
+      y: p.y + ((q.y - p.y) * s)
+    };
+    if ( !first || hit.t < first.t ) first = hit;
+    if ( !last || hit.t > last.t ) last = hit;
+  };
+
+  using e = PIXI.Point.tmp;
+  using w = PIXI.Point.tmp;
+  for ( let i = 0; i < n; i += 1 ) {
+    const p = verts[i];
+    const q = verts[(i + 1) % n];
+
+    q.subtract(p, e);
+    const eLen = e.magnitude();
+    if ( eLen <= epsilon ) continue; // Length between p and q.
+
+    p.subtract(a, w);
+    const sTol = epsilon / eLen;
+    const denom = (r.x * e.y) - (r.y * e.x);
+    const offset = (w.x * r.y) - (w.y * r.x);
+
+    if ( Math.abs(denom) > 1e-12 * rLen * eLen ) {
+      addHit(i, offset / denom, ((w.x * e.y) - (w.y * e.x)) / denom, sTol);
+    } else if ( Math.abs(offset) / rLen <= epsilon ) {
+      // Collinear: the ends of any overlap are among p, q, a, and b.
+      const tAt = v => (((v.x - a.x) * r.x) + ((v.y - a.y) * r.y)) / (rLen ** 2);
+      const sAt = v => (((v.x - p.x) * e.x) + ((v.y - p.y) * e.y)) / (eLen ** 2);
+      addHit(i, 0, tAt(p), sTol);
+      addHit(i, 1, tAt(q), sTol);
+      addHit(i, sAt(a), 0, sTol);
+      addHit(i, sAt(b), 1, sTol);
+    }
   }
+  if ( !first ) return [];
 
-  const endEdge = edges[ixB];
-  const endIx = foundry.utils.lineLineIntersection(endEdge.a, endEdge.b, a, b);
-  if ( !endEdge.a.almostEqual(endIx) ) out.push(_ixToPoint(endIx));
+  const toPoint = (v, t) => {
+    const pt = PIXI.Point.tmp.set(v.x, v.y);
+    pt.t0 = t; // Always assign: pooled points can carry an old value.
+    return pt;
+  };
+  const out = [toPoint(first, first.t)];
 
+  const epsilon2 = epsilon ** 2;
+  if ( PIXI.Point.distanceSquaredBetween(first, last) <= epsilon2 ) return out;
+
+  // Add the vertices strictly between the two positions, wrapping if needed.
+  const dist = (last.u - first.u + n) % n;
+  for ( let k = Math.floor(first.u) + 1; k - first.u < dist; k += 1 ) out.push(toPoint(verts[k % n]));
+  out.push(toPoint(last, last.t));
   return out;
 }
 
@@ -516,7 +568,7 @@ function envelops(shape) {
   if ( shape.is("PIXI.Circle") ) { return this._envelopsCircle(shape); }
   if ( shape.is("PIXI.Rectangle") ) { return this._envelopsRectangle(shape); }
   if ( shape.is("PIXI.Polygon") ) { return this._envelopsPolygon(shape); }
-  if ( shape.is("PIXI.Point") ) { return this._envelopsPoint(shape); }
+  if ( shape.is(PIXI.Point.TYPE) ) { return this._envelopsPoint(shape); }
   if ( shape.toPolygon) return this._envelopsPolygon(shape.toPolygon());
   console.warn("envelops|shape not recognized.", shape);
   return false;
@@ -537,7 +589,7 @@ function _envelopsPoint(pt, { epsilon = 1e-08 } = {}) {
   const [ba, pa, proj] = ptsArr;
   try {
     for ( const edge of this.iterateEdges() ) {
-      const { a, b } = edge.
+      const { a, b } = edge;
 
       // Boundary check (on vertex or segment within epsilon).
       b.subtract(a, ba);
@@ -559,7 +611,7 @@ function _envelopsPoint(pt, { epsilon = 1e-08 } = {}) {
       }
     }
   } finally {
-    ptsArr.forEach(pt => pt.release());
+    ptsArr.forEach(p => p.release());
   }
   return inside;
 }
@@ -602,7 +654,7 @@ function _overlapsPolygon(other) {
  */
 function _overlapsCircle(circle) {
   // If the circle center is contained, we are done.
-  if ( this.contains(circle) ) return true;
+  if ( this.contains(circle.x, circle.y) ) return true;
 
   // If the bounding boxes of the circle and this polygon do not overlap, we are done.
   const polyBounds = this.getBounds();
@@ -662,7 +714,6 @@ function _envelopsRectangle(rect) {
   const edges = rect.iterateEdges();
   for ( const edge of edges ) {
     if ( this.lineSegmentIntersects(edge.a, edge.b) ) return false;
-    edge.a.release(); // B will become A so don't release.
   }
   return true;
 }
@@ -684,7 +735,6 @@ function _envelopsCircle(circle) {
   for ( const edge of edges ) {
     const ixs = circle.segmentIntersections(edge.a, edge.b);
     if ( ixs.length ) return false;
-    edge.a.release(); // B will become A so don't release.
   }
   return true;
 }
@@ -797,7 +847,7 @@ function scale(scaleX, scaleY, out) {
     outPts[i] = pts[i] * scaleX;
     outPts[i+1] = pts[i + 1] * scaleY;
   }
-  out._isPositive = this._isPositive;
+  out._isPositive = (scaleX * scale) < 0 ? undefined : this._isPositive; // Winding flips when scale is negative.
   if ( this.bounds ) out.bounds = out.getBounds(); // Bounds will have changed due to translate
   return out;
 }
@@ -820,7 +870,8 @@ function centerScale(scaleX = 1, scaleY = 1, out) {
     outPts[i] = ((pts[i] - center.x) * scaleX) + center.x;
     outPts[i+1] = ((pts[i + 1] - center.y) * scaleY) + center.y;
   }
-  out._isPositive = this._isPositive;
+  out._isPositive = (scaleX * scale) < 0 ? undefined : this._isPositive; // Winding flips when scale is negative.
+
   if ( this.bounds ) out.bounds = out.getBounds(); // Bounds will have changed due to translate
   return out;
 }
