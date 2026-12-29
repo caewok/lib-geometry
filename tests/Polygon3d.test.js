@@ -213,6 +213,7 @@ describe("3D Geometry Intersections", () => {
     });
 
     it("should write triangle positions and normals directly to Float32Array (with normals)", () => {
+      // Counterclockwise on the FoundryVTT canvas.
       const a = new Point3d(0, 0, 0);
       const b = new Point3d(1, 0, 0);
       const c = new Point3d(0, 1, 0);
