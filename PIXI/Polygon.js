@@ -870,7 +870,7 @@ function centerScale(scaleX = 1, scaleY = 1, out) {
     outPts[i] = ((pts[i] - center.x) * scaleX) + center.x;
     outPts[i+1] = ((pts[i + 1] - center.y) * scaleY) + center.y;
   }
-  out._isPositive = (scaleX * scale) < 0 ? undefined : this._isPositive; // Winding flips when scale is negative.
+  out._isPositive = (scaleX * scaleY) < 0 ? undefined : this._isPositive; // Winding flips when scale is negative.
 
   if ( this.bounds ) out.bounds = out.getBounds(); // Bounds will have changed due to translate
   return out;
