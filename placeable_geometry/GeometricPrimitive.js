@@ -1195,8 +1195,8 @@ export class GeometricPrimitive {
     using a2d = PIXI.Point.tmp;
     using b2d = PIXI.Point.tmp;
     for ( const face of this.faces ) {
-      const segments = face.intersectPlane(plane)?.filter(Boolean); // May be null.
-      if ( !segments?.length ) continue;
+      const segments = face.intersectPlane(plane);
+      if ( !segments.length ) continue;
 
       // Map 3D endpoints to 2D Cutaway coordinates (u = distance along slice, v = z elevation)
       segments.forEach(segment => {

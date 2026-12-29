@@ -1280,7 +1280,7 @@ static combineCoplanar(polys, { scalingFactor = 100 } = {}) {
   /**
    * Intersect this Polygon3d against a plane.
    * @param {Plane} plane
-   * @returns {Segment|null} Empty if no intersections or parallel. If coincident, returns null.
+   * @returns {Segment[]} Empty if no intersections or parallel.
    */
   intersectPlane(plane) {
     if ( this.points.length < 3 ) return [];
@@ -1288,7 +1288,7 @@ static combineCoplanar(polys, { scalingFactor = 100 } = {}) {
     if ( this.plane.isParallelToPlane(plane) ) {
       // If polygon lies flat on the cutting plane, handle explicitly.
       // Return the polygon's own edges as segments.
-      if ( this.plane.isCoincidentWithPlane(plane, { testParallel: false }) ) return null;
+      if ( this.plane.isCoincidentWithPlane(plane, { testParallel: false }) ) return [...this.iterateEdges()];
       return []; // No intersection.
     }
 
@@ -2030,14 +2030,14 @@ export class Ellipse3d extends Polygon3d {
   /**
    * Intersect this Polygon3d against a plane.
    * @param {Plane} plane
-   * @returns {Segment[]|null} Empty if no intersections or parallel. If coincident, returns null.
+   * @returns {Segment[]} Empty if no intersections or parallel.
    */
   intersectPlane(plane) {
     if ( !this.isValid() ) return [];
 
     if ( this.plane.isParallelToPlane(plane) ) {
-      // Ellipse lies flat in the cutting plane: no well-defined intersection line.
-      if ( this.plane.isCoincidentWithPlane(plane, { testParallel: false }) ) return null;
+      // Ellipse lies flat in the cutting plane: no well-defined intersection line. Return all edges.
+      if ( this.plane.isCoincidentWithPlane(plane, { testParallel: false }) ) return [...this.iterateEdges()];
       return []; // Parallel but not touching.
     }
 
@@ -3744,7 +3744,7 @@ export class Polygons3d extends Polygon3d {
    */
   intersectPlane(plane) {
     if ( this.plane.isParallelToPlane(plane) ) {
-      if ( this.plane.isCoincidentWithPlane(plane, { testParallel: false }) ) return null;
+      if ( this.plane.isCoincidentWithPlane(plane, { testParallel: false }) ) return [...this.iterateEdges()];
       return []; // No intersection; parallel but not touching.
     }
     const out = this.#applyMethodToAllWithReturn("intersectPlane", plane);
