@@ -629,7 +629,7 @@ function _overlapsPolygon(other) {
 
   for ( const otherEdge of other.iterateEdges() ) {
     const { a, b } = otherEdge;
-    if ( this.contains(a.x, b.y)
+    if ( this.contains(a.x, a.y)
       || this.contains(b.x, b.y) ) return true;
   }
 
