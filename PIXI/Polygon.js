@@ -70,14 +70,16 @@ function _calculateAverageVertexCentroid(out) {
 
   // If less than three points, return best approximation.
   if ( this.points.length === 0 ) return out.set(0, 0);
-  if ( this.points.length === 2 ) return this.iteratePoints().next().value.clone(out);
+
+  const iter = this.iteratePoints();
+  if ( this.points.length === 2 ) return iter.next().value.clone(out);
   if ( this.points.length === 4 ) return PIXI.Point.midPoint(
-      this.iteratePoints().next().value,
-      this.iteratePoints().next().value
-    ).clone(out);
+    iter.next().value,
+    iter.next().value
+  ).clone(out);
 
   out.set(0, 0, 0);
-  for ( const p of this.iteratePoints() ) out.add(p, out);
+  for ( const p of iter ) out.add(p, out);
   const scale = 1 / (this.points.length / 2);
   return out.multiplyScalar(scale, out);
 }
