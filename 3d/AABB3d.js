@@ -1,6 +1,5 @@
 /* globals
 foundry,
-PIXI,
 */
 "use strict";
 
@@ -312,7 +311,70 @@ export class AABB3d extends AABB2d {
   overlaps(shape) {
     if ( shape.is("AABB3d") ) return this.overlapsAABB(shape);
     if ( shape.is("AABB2d") ) return shape.overlapsAABB(this); // Ignore z axis.
+    if ( shape.is("Plane") ) return this.overlapsPlane(shape);
     return super.overlaps(shape);
+  }
+
+  /**
+   * Test if this AABB overlaps a plane.
+   * @param {Plane} plane
+   * @param {number} [epsilon=0]   Tolerance for grazing/touching planes.
+   * @returns {boolean}
+   */
+  overlapsPlane(plane, epsilon = 1e-06) {
+    // Projected-radius (SAT) test: compute the box center and half-extents from min/max,
+    // compare the signed distance from the center to the plane against the box's projected radius
+    // and check for overlap within an optional tolerance.
+
+    // Guard against degenerate/unbounded AABBs (e.g., ±Infinity).
+    using center = this.getCenter();
+    if ( !(Number.isFinite(center.x)
+      && Number.isFinite(center.y)
+      && Number.isFinite(center.z)) ) return this.overlapsInfinitePlane(plane, epsilon);
+
+    // Signed distance from center to plane: n · (c - p).
+    const { normal, point } = plane;
+    using cDelta = center.subtract(point);
+    const dist = normal.dot(cDelta);
+
+    // Maximum projection radius of the AABB onto the plane normal.
+    using extants = this.getExtents();
+    using nAbs = normal.abs();
+    const radius = nAbs.dot(extants);
+    return Math.abs(dist) <= (radius + epsilon);
+  }
+
+  /**
+   * Fallback plane overlap test when min/max contain infinite components.
+   * @param {Plane} plane
+   * @param {number} [epsilon=0]
+   * @returns {boolean}
+   */
+  overlapsInfinitePlane(plane, epsilon = 1e-06) {
+    const { min, max } = this;
+    const { normal, point } = plane;
+
+    // Pick the corner most aligned with +n (pMax) and -n (pMin).
+    using p = Point3d.tmp;
+    using q = Point3d.tmp;
+
+    p.x = normal.x >= 0 ? max.x : min.x;
+    p.y = normal.y >= 0 ? max.y : min.y;
+    p.z = normal.z >= 0 ? max.z : min.z;
+
+    q.x = normal.x >= 0 ? min.x : max.x;
+    q.y = normal.y >= 0 ? min.y : max.y;
+    q.z = normal.z >= 0 ? min.z : max.z;
+
+    using pDelta = p.subtract(point);
+    using qDelta = q.subtract(point);
+    const dMax = normal.dot(pDelta);
+    const dMin = normal.dot(qDelta);
+
+    // If both extreme corners are strictly on the same side, there is no overlap.
+    if ( dMin > epsilon && dMax > epsilon ) return false;
+    if ( dMin < -epsilon && dMax < -epsilon ) return false;
+    return true;
   }
 
   /**
@@ -325,7 +387,7 @@ export class AABB3d extends AABB2d {
     const a = Point3d.tmp.copyFrom(edge.a);
     const b = Point3d.tmp.copyFrom(edge.a);
     const c = Point3d.tmp.copyFrom(edge.b);
-    const d = Point3d.tmp.coypFrom(edge.b);
+    const d = Point3d.tmp.copyFrom(edge.b);
     const elev = edge.elevationLibGeometry;
     a.z = elev.a.top ?? Number.MAX_SAFE_INTEGER;
     b.z = elev.a.bottom ?? Number.MIN_SAFE_INTEGER;
@@ -357,6 +419,9 @@ export class AABB3d extends AABB2d {
 
     // Early exit if polygon is empty
     if ( !poly3d.points || poly3d.points.length === 0 ) return false;
+
+    // Test if the polygon plane overlaps this box..
+    if ( !this.overlapsPlane(poly3d.plane) ) return false;
 
     // Check if any point is inside the AABB for early exit
     for ( const point of poly3d.iteratePoints() ) {
@@ -419,26 +484,54 @@ export class AABB3d extends AABB2d {
   }
 
   overlapsCircle3d(circle3d) {
-    const { min, max } = this;
-    const { center, radiusSquared, plane } = circle3d;
+    const { center, plane } = circle3d;
 
-    // Early exit if center is inside AABB
+    // If the circle center is within the box, we can return early.
     if ( this.containsPoint(center) ) return true;
 
-    // Find the point on the AABB closest to the circle's center.
-    const closestPoint = tmpPoints[0].set(
-      Math.max(min.x, Math.min(center.x, max.x)),
-      Math.max(min.y, Math.min(center.y, max.y)),
-      Math.max(min.z, Math.min(center.z, max.z)),
-    );
+    // Test if the polygon plane overlaps this box.
+    // Optional, but may be preferable to check first.
+    if ( !this.overlapsPlane(circle3d.plane) ) return false;
 
-    // Project this closest point onto the circle's plane.
-    const planePoint = plane.projectPointOnPlane(closestPoint, tmpPoints[1]);
-    const centerPoint = plane.projectPointOnPlane(center, tmpPoints[2]);
+    const EPSILON = 1e-06;
+    const AXES = ["x", "y", "z"];
+    const r = circle3d.radius.x;
+    const n = plane.normal;
+    const { min, max } = this;
+    const pt = tmpPoints[0];
 
-    // Check if the projected point is inside the circle.
-    const dist2 = PIXI.Point.distanceSquaredBetween(planePoint, centerPoint);
-    return dist2.almostLessThan(radiusSquared);
+    // Set pt to the box point for lambda; return its signed distance from the circle's plane.
+    const offset = lambda => {
+      let sum = 0;
+      for ( const a of AXES ) {
+        pt[a] = Math.clamp(center[a] + (lambda * n[a]), min[a], max[a]);
+        sum += n[a] * (pt[a] - center[a]);
+      }
+      return sum;
+    };
+
+    // Find the tightest pair of bends that bracket offset == 0.
+    let lo = Number.NEGATIVE_INFINITY;
+    let hi = Number.POSITIVE_INFINITY;
+    let gLo;
+    let gHi;
+    for ( const a of AXES ) {
+      if ( !n[a] ) continue;
+      for ( const bound of [min[a], max[a]] ) {
+        const lambda = (bound - center[a]) / n[a];
+        const g = offset(lambda);
+        if ( g.almostLessThan(0, EPSILON) && lambda > lo ) { lo = lambda; gLo = g; }
+        if ( g.almostGreaterThan(0, EPSILON) && lambda < hi ) { hi = lambda; gHi = g; }
+      }
+    }
+    if ( gLo === undefined || gHi === undefined ) return false; // Plane misses the box.
+
+    let lambda;
+    if ( gLo.almostEqual(0, EPSILON) ) lambda = lo;
+    else if ( gHi.almostEqual(0, EPSILON) ) lambda = hi;
+    else lambda = lo - ((gLo * (hi - lo)) / (gHi - gLo));
+    offset(lambda);
+    return Point3d.distanceSquaredBetween(pt, center) <= (r * r) + EPSILON;
   }
 
   // ----- NOTE: Iteration ----- //

@@ -326,11 +326,12 @@ export class Point3d extends mix(PIXI.Point).with(PoolableMixin) {
 
     // Extract the lower 32 bits for Z
     // Using the & mask ensures we only get the bits shifted into the lower area.
+    const absBigInt = n => (n < 0n ? -n : n); // Math.abs cannot handle BigInt.
     const isNegative = key3d < 0;
-    outPoint.z = Number(Math.abs(key3d) & 0xFFFFFFFFn) * (isNegative ? -1 : 1);
+    outPoint.z = Number(absBigInt(key3d) & 0xFFFFFFFFn) * (isNegative ? -1 : 1);
 
     // Extract the upper 32 bits for the 2D key
-    const k2d = Number(Math.abs(key3d) >> 32n);
+    const k2d = Number(absBigInt(key3d) >> 32n);
 
     // Use existing 2d logic.
     return super.invertKey(k2d, outPoint);

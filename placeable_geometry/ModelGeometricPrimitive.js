@@ -6,11 +6,18 @@ CONFIG,
 
 import { GeometricPrimitive } from "./GeometricPrimitive.js";
 import { Polygon3d, Polygons3d } from "../3d/Polygon3d.js";
-import { ModelMatrixAnchor } from "../ModelMatrix.js";
+import { buildModelMatrixClass } from "../ModelMatrix.js";
 import { Point3d } from "../3d/Point3d.js";
 import { GEOMETRY_LIB_ID } from "../const.js";
 import { CutawayPolygon } from "../CutawayPolygon.js";
 import { AABB3d } from "../3d/AABB3d.js";
+import { MatrixFloat32 } from "../Matrix.js";
+
+const ModelMatrixAnchor = buildModelMatrixClass({
+  dims: 4,
+  matrixClass: MatrixFloat32,
+  anchor: true,
+});
 
 /**
  * ModelGeometricPrimitives are one-offs.
@@ -54,7 +61,8 @@ export class ModelGeometricPrimitive extends GeometricPrimitive {
    */
   static canvasToPrototypeFaces(faces, opts = {}) {
     // Default approach is that the faces equal the prototype faces; model matrix is identity.
-    if ( !(opts.center || opts.dims || opts.angles || opts.anchors ) ) return faces;
+    // Always return new faces, so the caller still owns the input.
+    if ( !(opts.center || opts.dims || opts.angles || opts.anchors ) ) return faces.map(face => face.clone());
 
     // Build a matrix to transform each face;
     const M = this.toPrototypeModel(opts);
@@ -158,21 +166,13 @@ export class PlanarPolygonPrimitive extends ModelGeometricPrimitive {
     const bottomZ = topZ - thickness;
     const opts = { topElevationFn: () => topZ, bottomElevationFn: () => bottomZ };
     let cutaways = polys.flatMap(poly => poly.toPolygon2d().cutaway(start, end, opts));
-    if ( cutaways.length > 2 ) cutaways = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths.fromPolygons(cutaways)
+    if ( cutaways.length > 1 ) cutaways = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths.fromPolygons(cutaways)
       .union()
       .clean()
       .toPolygons()
       .map(p => CutawayPolygon.fromPolygon(p, start, end));
-
-    // Reverse orientation if the shape is a hole. Cutaway holes are isPositive === true.
-    const isHole = this.isHole;
-    cutaways.forEach(poly => {
-      if ( poly.isPositive ^ isHole ) poly.reverseOrientation();
-    });
-    return cutaways;
+    return this._orientCutaways(cutaways);
   }
-
-
 }
 
 /**
@@ -274,12 +274,12 @@ export class ExtrudedPolygonPrimitive extends ModelGeometricPrimitive {
    * @param {object} [opts]                 Options passed to child classes
    * @returns {number|null} Z-value in pixel units or null if not within the shape.
    */
-  elevationAtCanvasLocation(canvasLoc, opts) {
+  elevationAtCanvasLocation(canvasLoc, _opts) {
     // Shoot ray straight down; test only top faces.
     using rayOrigin = Point3d.tmp.set(canvasLoc.x, canvasLoc.y, 1e10);
     using rayDirection = Point3d.tmp.set(0, 0, -1);
-    const ix = this.rayIntersection(rayOrigin, rayDirection, { faces: this.topFaces });
-    return ix ? ix.z : null;
+    const t = this.rayIntersection(rayOrigin, rayDirection, { faces: this.topFaces, maxT: Infinity });
+    return t === null ? null : 1e10 - t;
   }
 
   // ----- NOTE: Factory functions ----- //
@@ -316,6 +316,7 @@ export class ExtrudedPolygonPrimitive extends ModelGeometricPrimitive {
     const top = Polygon3d.fromPIXIShape(poly, { elevationZ: opts.topZ, density: opts.density, isHole });
     const faces = this._facesFromPolygon3d(top, opts);
     const prototypeFaces = this.canvasToPrototypeFaces(faces, opts);
+    faces.forEach(face => face.release()); // Includes top.
     const out = new this(id, prototypeFaces);
     out.isHole = isHole;
     return out;
@@ -357,12 +358,13 @@ export class ExtrudedPolygonPrimitive extends ModelGeometricPrimitive {
   // ----- NOTE: Queries ---- //
 
   /**
-   * Determine all top, bottom, and mid corners along with midpoints between for the
-   * hexagon cylinder.
-   * @returns {object}
+   * Determine all top, bottom, and mid corners along with midpoints for the
+   * bottom, middle, and top elevations.
+   * @param {InternalPoints} ip       Object in which to store the points
+   * @returns {InternalPoints}
    */
-  getInternalPoints() {
-    return this.constructor.calculatePolygonCylinderInternalPoints(this.topFaces[0], this.bottomFaces[0]);
+  _generateInternalPoints(ip) {
+    return this.constructor.calculatePolygonCylinderInternalPoints(this.topFaces[0], this.bottomFaces[0], ip);
   }
 
   /**
@@ -389,12 +391,7 @@ export class ExtrudedPolygonPrimitive extends ModelGeometricPrimitive {
     };
     const cutaways = poly.cutaway(start, end, opts);
 
-    // Reverse orientation if the shape is a hole. Cutaway holes are isPositive === true.
-    const isHole = this.isHole;
-    cutaways.forEach(poly => {
-      if ( poly.isPositive ^ isHole ) poly.reverseOrientation();
-    });
-    return cutaways;
+    return this._orientCutaways(cutaways);
   }
 
 
@@ -458,6 +455,7 @@ export class ExtrudedPolygonPrimitiveWithHoles extends ExtrudedPolygonPrimitive 
     top.polygons.push(...holes.map(hole => Polygon3d.fromPIXIShape(hole, { elevationZ: opts.topZ || 0, isHole: true })));
     const faces = this._facesFromPolygon3d(top, opts);
     const allProtoFaces = this.canvasToPrototypeFaces(faces, opts);
+    faces.forEach(face => face.release()); // Includes top.
     return new this(id, allProtoFaces);
   }
 
@@ -471,43 +469,43 @@ export class ExtrudedPolygonPrimitiveWithHoles extends ExtrudedPolygonPrimitive 
     if ( !this.aabb.overlapsSegment(start, end, ["x", "y"]) ) return [];
 
     // Construct the 2d cutaway polygons, accounting for holes.
-    const { topFace, bottomFace } = this;
-    if ( !bottomFace.polygons ) return super.verticalSlice(start, end, { topZ, bottomZ });
+    const { topFaces, bottomFaces } = this;
+    if ( !(topFaces.length && bottomFaces.length) ) {
+      console.warn(`${this.constructor.name}|Top or bottom faces not defined`, { topFaces, bottomFaces });
+      return [];
+    }
+    if ( topFaces.length > 1 || bottomFaces.length > 1 ) console.warn(`${this.constructor.name}|Top or bottom faces unexpectedly more than 1`, { topFaces, bottomFaces });
+    const topFace = topFaces[0];
+    const bottomFace = bottomFaces[0];
+
+    // A tipped shape should fall back to the generic slicer.
+    const rot = this.modelMatrix.rotation;
+    if ( !bottomFace.polygons || rot.x || rot.y ) return super.verticalSlice(start, end, { topZ, bottomZ });
 
     // Determine top and bottom elevations.
-    topZ ??= topFace.points[0].z;
-    bottomZ ??= bottomFace.points[0].z;
+    topZ ??= topFace.polygons ? topFace.polygons[0].points[0].z : topFace.points[0].z;
+    bottomZ ??= bottomFace.polygons ? bottomFace.polygons[0].points[0].z : bottomFace.points[0].z;
     const opts = {
       topElevationFn: () => topZ,
       bottomElevationFn: () => bottomZ,
     };
 
     // Because the bottom face is parallel to XY plane, we can just drop the Z axis.
-    let cutaways = [];
-    for ( const poly of this.bottomFace.polygons ) {
-      const poly2d = poly.toPolygon2d().cutaway(start, end, opts);
-      if ( poly2d ) cutaways.push(...poly2d);
+    // Slice every ring at the shape's own height, then subtract the hole slices from the solid slices.
+    const solidRole = bottomFace.polygons[0].isHole; // The first ring is always a solid.
+    const solidCuts = [];
+    const holeCuts = [];
+    for ( const poly of bottomFace.polygons ) {
+      const cuts = poly.toPolygon2d().cutaway(start, end, { ...opts, isHole: false });
+      (poly.isHole === solidRole ? solidCuts : holeCuts).push(...cuts);
     }
-    if ( !cutaways.length ) return [];
+    if ( !solidCuts.length ) return [];
 
-    // Use Clipper to union the cutaways. Holes go straight through, leaving 1+ solid polygons.
-    // Must convert from distance squared to ensure correct intersections of any diagonals.
-    // For this basic ExtrudedPolygonPrimitiveWithHoles, no diagonals should exist.
-    // (Flat top + flat bottom + vertical sides ==> rectangle cutaways)
-    const paths = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths.fromPolygons(cutaways);
-    const out = paths
-      .union()
-      .clean()
-      .toPolygons();
+    const ClipperPaths = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths;
+    const cutaways = ClipperPaths.diffPolygons(solidCuts, holeCuts)
+      .map(poly => CutawayPolygon.fromPolygon(poly, start, end));
 
-    cutaways = out.map(poly => CutawayPolygon.fromPolygon(poly, start, end));
-
-    // Reverse orientation if the shape is a hole. Cutaway holes are isPositive === true.
-    const isHole = this.isHole;
-    cutaways.forEach(poly => {
-      if ( poly.isPositive ^ isHole ) poly.reverseOrientation();
-    });
-    return cutaways;
+    return this._orientCutaways(cutaways);
   }
 
   /**

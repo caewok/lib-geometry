@@ -8,7 +8,6 @@ import { PoolableMixin, BufferManager } from "./Pool.js";
 import { mix } from "./mixwith.js";
 
 // Basic matrix operations
-// May eventually replace with math.js (when installed, call "math" to get functions)
 // row-major format, so this works:
 // See https://www.modular.com/blog/row-major-vs-column-major-matrices-a-performance-analysis-in-mojo-and-numpy#:~:text=Row%2Dmajor%20and%20column%20major,stored%20in%20contiguous%20memory%20locations.
 /*
@@ -20,6 +19,40 @@ import { mix } from "./mixwith.js";
 
 
 */
+
+/* ----- NOTE: Helper Functions ----- */
+
+/**
+ * Version of "set" that works with plain arrays.
+ * @param {Array|TypedArray} sourceArray
+ * @param {number} [targetOffset=0]
+ * @returns {Array} The modified source array
+ */
+function setNormalArray(sourceArray, targetOffset = 0) {
+  // Ensure target offset is a valid integer.
+  targetOffset = Math.trunc(targetOffset);
+
+  // Reject negative offsets or offsets that exceed the target array capacity.
+  const len = this.length;
+  if ( targetOffset < 0 || targetOffset > len ) throw new RangeError("Offset is out of bounds.");
+
+  // Reject if the incoming source data will overflow the target array.
+  if ( (sourceArray.length + targetOffset) > len ) throw new RangeError("Source is too large for target array at specified offset");
+
+  // Overwrite elements in place.
+  for ( let i = 0, j = targetOffset, n = sourceArray.length; i < n; i += 1, j += 1 ) this[j] = sourceArray[i];
+  return this;
+}
+
+if ( !Array.prototype.set ) {
+  Object.defineProperty(Array.prototype, 'set', {
+    value: setNormalArray,
+    writable: true,
+    configurable: true
+  });
+}
+
+
 // Improved for speed; uses a flat array to store.
 // Keep separate for the moment until tested.
 class AbstractMatrix {
@@ -944,6 +977,8 @@ class AbstractMatrix {
 
   /**
    * Combine rotation matrixes for x, y, and z.
+   * For a 3x3 matrix, this would be 3d linear (no translation).
+   * For a 4x4 matrix, this would be 3d homogenous.
    * @param {Point3d|PIXI.Point|object} angles      The x,y, and optionally z angles, in radians
    * @param {object} [opts]
    * @param {boolean} [opts.d3]           If d3, use a 4-d matrix. Otherwise, 3-d matrix.
@@ -953,7 +988,7 @@ class AbstractMatrix {
   static rotationXYZ(angles, { d3, outMatrix } = {}) {
     if ( typeof d3 === "undefined" ) d3 = outMatrix ? outMatrix.nrow === 4 : true;
     let multFn = d3 ? "multiply4x4" : "multiply3x3";
-    const n = 3 + d3;
+    const n = d3 ? 4 : 3;
     if ( outMatrix ) {
       // If an out matrix is provided, ensure the multiplication function is correct.
       if ( outMatrix.nrow !== outMatrix.ncol || outMatrix.ncol !== n ) multFn = "multiply";
@@ -966,7 +1001,7 @@ class AbstractMatrix {
 
     // Process the first angle. Skip 0 angles.
     angleX ? this.rotationX(angleX, opts) : angleY
-      ? this.rotationY(angleY, opts) : (angleZ && d3)
+      ? this.rotationY(angleY, opts) : angleZ
         ? this.rotationZ(angleZ, opts) : outMatrix.identity();
 
     // If x and y angles, process the y angle.
@@ -976,7 +1011,7 @@ class AbstractMatrix {
     }
 
     // If x/y/z, process the z angle.
-    if ( d3 && (angleX || angleY) && angleZ ) {
+    if ( (angleX || angleY) && angleZ ) {
       const rotZ = this.rotationZ(angleZ, { d3 }); // Get a new matrix
       outMatrix[multFn](rotZ, outMatrix);
     }
@@ -1701,6 +1736,20 @@ class AbstractMatrix {
   }
 
   toString() { return `Matrix<${this.nrow},${this.ncol}>`}
+
+    /**
+   * Like buildNObjects, but uses a distinct buffer shared only by those n objects.
+   * Useful if the intent is to transfer the buffer to a worker or webGPU, for example.
+   * @param {number} n
+   * @returns {HPointAbstract[n]}
+   */
+  static allocateNObjects(n, { nrow = 0, ncol = 0 } = {}) {
+    return Array.from({ length: n }, () => this.create(nrow, ncol));
+  }
+
+  static allocate3x3(n) { return this.allocateNObjects(n, { nrow: 3, ncol: 3 }); }
+
+  static allocate4x4(n) { return this.allocateNObjects(n, { nrow: 4, ncol: 4 }); }
 }
 
 // For backwards compatibility.
@@ -1748,6 +1797,34 @@ export class Matrix extends mix(AbstractMatrix).with(PoolableMixin) {
      super(nrow, ncol);
      this.arr.length = this.nrow * this.ncol;
   }
+
+    /**
+   * Like buildNObjects, but uses a distinct buffer shared only by those n objects.
+   * Useful if the intent is to transfer the buffer to a worker or webGPU, for example.
+   * @param {number} n
+   * @returns {HPointAbstract[n]}
+   */
+  static allocateNObjects(n, { nrow = 0, ncol = 0 } = {}) {
+    const bm = this.bufferManager;
+    const nElems = nrow * ncol;
+    const ptBytes = bm.bytesPerElement * nElems;
+    const byteSize = ptBytes * n;
+    const buffer = new ArrayBuffer(byteSize);
+    const objs = Array(n);
+    let byteOffset = 0;
+    for ( let i = 0; i < n; i += 1 ) {
+      const obj = new this(nrow, ncol);
+      obj.arr = new bm.typedClass(buffer, byteOffset, nElems);
+      objs[i] = obj;
+      byteOffset += ptBytes;
+    }
+    return objs;
+  }
+
+  static allocate3x3(n) { return this.allocateNObjects(n, { nrow: 3, ncol: 3 }); }
+
+  static allocate4x4(n) { return this.allocateNObjects(n, { nrow: 4, ncol: 4 }); }
+
 }
 
 
@@ -1770,15 +1847,19 @@ arr6 = mgr.newArray(35)
 */
 
 
-// Example typed class
 
-export class MatrixFloat32 extends mix(AbstractMatrix).with(PoolableMixin) {
+
+
+// ----- NOTE: Typed classes ----- //
+export class MatrixTyped extends mix(AbstractMatrix).with(PoolableMixin) {
 
   /** @type {string} */
-  static TYPE = "MatrixFloat32";
+  static TYPE = "MatrixTyped";
 
   /** @type {string[]} */
   static TYPE_HIERARCHY = [this.TYPE, ...super.TYPE_HIERARCHY ];
+
+  static TYPED_CLASS; // Defined by subclass.
 
   // ----- NOTE: Buffer manager ----- //
 
@@ -1792,10 +1873,7 @@ export class MatrixFloat32 extends mix(AbstractMatrix).with(PoolableMixin) {
    * Current buffer with usable space to define matrices.
    * @type {BufferManager}
    */
-  static bufferManager = new BufferManager(this.BUFFER_NUM_MATRICES * this.BUFFER_DEFAULT_MATRIX_SIZE, {
-    typedClass: Float32Array,
-    maxBufferSize: this.BUFFER_MAX_NUM_MATRICES,
-  });
+  static bufferManager; // Defined by subclass.
 
   /**
    * Get an object from the pool.
@@ -1822,7 +1900,7 @@ export class MatrixFloat32 extends mix(AbstractMatrix).with(PoolableMixin) {
   }
 
   /**
-   * Like buildNObjects, but uses a distinct buffer shared only by those n object.
+   * Like buildNObjects, but uses a distinct buffer shared only by those n objects.
    * Useful if the intent is to transfer the buffer to a worker or webGPU, for example.
    * @param {number} n
    * @returns {HPointAbstract[n]}
@@ -1844,10 +1922,48 @@ export class MatrixFloat32 extends mix(AbstractMatrix).with(PoolableMixin) {
     return objs;
   }
 
-  static allocate3x3(n) { return this.allocateNObjects(n, { nrow: 3, ncol: 3 }); }
+}
 
-  static allocate4x4(n) { return this.allocateNObjects(n, { nrow: 4, ncol: 4 }); }
 
+
+export class MatrixFloat32 extends MatrixTyped {
+
+  /** @type {string} */
+  static TYPE = "MatrixFloat32";
+
+  /** @type {string[]} */
+  static TYPE_HIERARCHY = [this.TYPE, ...super.TYPE_HIERARCHY ];
+
+  static TYPED_CLASS = Float32Array;
+
+  /**
+   * Current buffer with usable space to define matrices.
+   * @type {BufferManager}
+   */
+  static bufferManager = new BufferManager(this.BUFFER_NUM_MATRICES * this.BUFFER_DEFAULT_MATRIX_SIZE, {
+    typedClass: this.TYPED_CLASS,
+    maxBufferSize: this.BUFFER_MAX_NUM_MATRICES,
+  });
+}
+
+export class MatrixFloat64 extends MatrixTyped {
+
+  /** @type {string} */
+  static TYPE = "MatrixFloat64";
+
+  /** @type {string[]} */
+  static TYPE_HIERARCHY = [this.TYPE, ...super.TYPE_HIERARCHY ];
+
+  static TYPED_CLASS = Float64Array;
+
+  /**
+   * Current buffer with usable space to define matrices.
+   * @type {BufferManager}
+   */
+  static bufferManager = new BufferManager(this.BUFFER_NUM_MATRICES * this.BUFFER_DEFAULT_MATRIX_SIZE, {
+    typedClass: this.TYPED_CLASS,
+    maxBufferSize: this.BUFFER_MAX_NUM_MATRICES,
+  });
 }
 
 

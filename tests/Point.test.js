@@ -245,5 +245,5 @@ describe("PIXI.Point Basic Extensions", () => {
     });
   });
 
-}, { displayName: "PIXI.Point Extensions" });
+}, { displayName: "libGeometry: PIXI.Point Extensions" });
 }

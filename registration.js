@@ -12,6 +12,7 @@ import { MODULE_ID, GEOMETRY_LIB_OPTS,  } from "../const.js";
 import { GEOMETRY_LIB_ID, VERSION, OTHER_MODULES } from "./const.js";
 import { mergeConfigs } from "./config.js";
 import { registerGeometryLibPatches } from "./patching.js";
+import { registerPIXIEllipseDrawing } from "./Ellipse.js";
 
 import {
   TilePixelCacheManager,
@@ -79,6 +80,8 @@ Hooks.on("init", function() {
     CONFIG[GEOMETRY_LIB_ID].CONFIG.controllingModule = controllingModule;
     registerGeometryLibClasses();
     CONFIG[GEOMETRY_LIB_ID].CONFIG.opacity = OpacityRegistry;
+
+    registerPIXIEllipseDrawing();
   }
 });
 

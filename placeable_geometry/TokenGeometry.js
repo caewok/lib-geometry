@@ -124,7 +124,11 @@ export const GeometrySubclassMixin = superclass => class extends superclass {
   }
 
   update(updateKeys) {
-    if ( this._iterateGeometriesBoolean("update", updateKeys) ) this._update(); // For AABB and updateCount.
+    if ( this._iterateGeometriesBoolean("update", updateKeys) ) {
+      this._update(); // For AABB and updateCount.
+      return true;
+    }
+    return false;
   }
 
   updateCount = 0;
@@ -174,13 +178,15 @@ const TokenDocumentCalculationsMixin = superclass => class extends superclass {
   get isConstrainedLit() {
     const token = this.token;
     if ( !token ) return false;
-    return !token.constrainedTokenBorder.equals(token.litTokenBorder);
+    const lit = token.litTokenBorder;
+    return !lit || !token.constrainedTokenBorder.equals(lit);
   }
 
   get isConstrainedBrightLit() {
     const token = this.token;
     if ( !token ) return false;
-    return !token.constrainedTokenBorder.equals(token.brightLitTokenBorder);
+    const lit = token.brightLitTokenBorder;
+    return !lit || !token.constrainedTokenBorder.equals(lit);
   }
 
   // ----- NOTE: Opacity and Levels ----- //
@@ -242,8 +248,9 @@ const TokenDocumentCalculationsMixin = superclass => class extends superclass {
    */
   get elevationZ() {
     const elevs = super.elevationZ;
-    elevs.topZ -= this.constructor.SPACER;
-    elevs.bottomZ -= this.constructor.SPACER;
+    const inset = this.constructor.SPACER * 0.5;
+    elevs.topZ -= inset;
+    elevs.bottomZ -= inset;
     return elevs;
   }
 
@@ -331,7 +338,6 @@ const TokenDocumentCalculationsMixin = superclass => class extends superclass {
 
 
 }
-
 
 /**
  * Geometry that is specific to all tokens.
@@ -428,23 +434,26 @@ export class TokenSubGeometry extends mix(PlaceableGeometry).with(TokenDocumentC
     let shape;
     if ( type === TYPES.HEXAGONAL && primitiveCl.TYPE === ExtrudedPolygonPrimitive.TYPE ) {
       // We know from primitiveClassForToken that hex shape returns a valid shape, so don't repeat check here.
-      const res = this.hexagonalShape(tokenD);
-      const poly2d = new PIXI.Polygon(res.points);
-      const elevs = this.elevationZ;
-      shape = ExtrudedPolygonPrimitive.fromPolygon(this.placeableId, poly2d, {
-        ...elevs,
-        dims: this.constructor.tokenDimensions(this.placeableDocument),
-        center: this.constructor.tokenCenter(this.placeableDocument),
-      });
+      const res = this.constructor.hexagonalShape(tokenD);
+      let poly = new PIXI.Polygon(res.points);
+      const b = poly.getBounds();
+
+      // Fit to -0.5..0.5. Use the bounds center, which is what tokenCenter refers to.
+      poly = poly.translate(-(b.x + (b.width / 2)), -(b.y + (b.height / 2)));
+      poly = poly.scale(1 / b.width, 1 / b.height);
+      if ( !poly.isPositive ) poly.reverseOrientation();
+
+      shape = ExtrudedPolygonPrimitive.fromPrototypePolygon(this.placeableId, poly); // z from -0.5 to 0.5
     }
     shape ??= new primitiveCl(this.placeableId);
     this.shapes.push(shape);
+    this._builtKey = this._shapeKey();
   }
 
   // ----- NOTE: Update ----- //
 
   _update() {
-    if ( this.activeUpdates.has("shape") ) this.shapeUpdated();
+    if ( this.activeUpdates.has("shape") || this.activeUpdates.has("scale") ) this.shapeUpdated();
 
     // No changes required if level is updated.
     // No changes required if token rotates.
@@ -473,30 +482,19 @@ export class TokenSubGeometry extends mix(PlaceableGeometry).with(TokenDocumentC
     this._updateShapeScale();
   }
 
+  _shapeKey() {
+    const tokenD = this.placeableDocument;
+    const cl = this.constructor.primitiveClassForToken(tokenD);
+    if ( cl !== ExtrudedPolygonPrimitive ) return cl.TYPE;
+    return `${cl.TYPE}_${tokenD.width}_${tokenD.height}_${tokenD.shape}_${canvas.scene.grid.columns}`;
+  }
+
   shapeUpdated() {
-    const primitiveCl = this.constructor.primitiveClassForToken(this.placeableDocument);
-    if ( this.shape?.is(primitiveCl.TYPE) ) return;
+    // Every large hex uses the same primitive class,so compare what the shape was built from
+    // to determine whether it should be updated.
+    if ( this.shape && this._shapeKey() === this._builtKey ) return;
     this.initialize();
   }
-}
-
-/**
- * Helper function to create shapes. Must be called using .call.
- * @param {string} [shapeFn="tokenBorder"]
- */
-function createShape(shapeFn = "tokenBorder") {
-  this.shapes.forEach(shape => shape.destroy());
-  this.shapes.length = 0;
-  const poly = this.token[shapeFn].toPolygon();
-  const shape = ExtrudedPolygonPrimitive.fromPolygon(
-    `${this.placeableId}`,
-    poly,
-    { ...this.elevationZ,
-      dims: this.constructor.tokenDimensions(this.placeableDocument),
-      center: this.constructor.tokenCenter(this.placeableDocument),
-    }
-  );
-  this.shapes.push(shape);
 }
 
 export class TokenFullGeometry extends TokenSubGeometry {
@@ -505,36 +503,64 @@ export class TokenFullGeometry extends TokenSubGeometry {
   get placeableId() { return `${super.placeableId}_full`; }
 }
 
+class TokenBorderGeometry extends TokenSubGeometry {
+  static BORDER; // Token property holding the 2d border.
+
+  _builtBorder;
+
+  get border() { return this.token?.[this.constructor.BORDER]; }
+
+  _borderKey(border) {
+    if ( !border ) return "none";
+    const { topZ, bottomZ } = this.elevationZ;
+    return `${topZ},${bottomZ},${border.toPolygon().points.join(",")}`;
+  }
+
+  createShapes() {
+    this.shapes.forEach(shape => shape.destroy());
+    this.shapes.length = 0;
+    const border = this.border;
+    this._builtBorder = this._borderKey(border);
+    if ( !border ) return; // E.g., the token is unlit.
+
+    // pad modifies the polygon in place, so clone to protect the cached border.
+    const poly = border.toPolygon().clone().pad(-this.constructor.SPACER * 0.5);
+    if ( poly.points.length < 6 ) return; // Nothing left after the inset.
+    if ( !poly.isPositive ) poly.reverseOrientation();
+
+    // No center or dims: faces stay in canvas coordinates.
+    this.shapes.push(ExtrudedPolygonPrimitive.fromPolygon(this.placeableId, poly, { ...this.elevationZ }));
+  }
+
+  refresh() {
+    if ( this._borderKey(this.border) === this._builtBorder ) return false;
+    this.initialize();
+    return true;
+  }
+
+  _update() { this.refresh(); }
+
+  _updateTransforms() { this.refresh(); } // Never move or scale a border shape.
+}
+
 /**
  * Geometry for the constrained token shape, considering walls.
  * Does not currently consider bottom/top elevation obstacles as constraining.
  */
-export class TokenConstrainedGeometry extends TokenSubGeometry {
+export class TokenConstrainedGeometry extends TokenBorderGeometry {
+
+  static BORDER = "constrainedTokenBorder";
 
   /**
    * Create an id used for the model matrix tracking.
    * @type {string}
    */
   get placeableId() { return `${super.placeableId}_constrained`; }
-
-  _update() {
-    // If the token is constrained, redraw.
-    // If the token is not constrained, ignore.
-    if ( this.isConstrained ) {
-      this.shapeUpdated();
-      super._update();
-    }
-  }
-
-  createShapes() {
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 0;
-    // If unconstrained, ignore.
-    if ( this.isConstrained ) createShape.call(this, "constrainedTokenBorder");
-  }
 }
 
-export class TokenLitGeometry extends TokenSubGeometry {
+export class TokenLitGeometry extends TokenBorderGeometry {
+
+  static BORDER = "litTokenBorder";
 
   get isLit() { return Boolean(this.token.litTokenBorder); }
 
@@ -543,25 +569,11 @@ export class TokenLitGeometry extends TokenSubGeometry {
    * @type {string}
    */
   get placeableId() { return `${super.placeableId}_lit`; }
-
-  _update() {
-    // If the token is constrained, redraw.
-    // If the token is not constrained, ignore.
-    if ( this.isConstrainedLit ) {
-      this.shapeUpdated();
-      super._update();
-    }
-  }
-
-  createShapes() {
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 0;
-    // If unconstrained, ignore.
-    if ( this.isConstrainedLit ) createShape.call(this, "litTokenBorder");
-  }
 }
 
-export class TokenBrightGeometry extends TokenSubGeometry {
+export class TokenBrightGeometry extends TokenBorderGeometry {
+
+  static BORDER = "brightLitTokenBorder";
 
   get isBrightLit() { return Boolean(this.token.brightLitTokenBorder); }
 
@@ -570,22 +582,6 @@ export class TokenBrightGeometry extends TokenSubGeometry {
    * @type {string}
    */
   get placeableId() { return `${super.placeableId}_bright`; }
-
-  _update() {
-    // If the token is constrained, redraw.
-    // If the token is not constrained, ignore.
-    if ( this.isConstrainedBrightLit ) {
-      this.shapeUpdated();
-      super._update();
-    }
-  }
-
-  createShapes() {
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 0;
-    // If unconstrained, ignore.
-    if ( this.isConstrainedBrightLit ) createShape.call(this, "brightLitTokenBorder");
-  }
 }
 
 /**
@@ -609,15 +605,20 @@ export class TokenGeometry extends mix(Object).with(GeometrySubclassMixin, Token
     AABB3d.fromTokenDocument(this.placeableDocument, this.aabb);
   }
 
+  _current(key) {
+    const geom = this._getSubclass(key);
+    geom.refresh();
+    return geom;
+  }
+
   /** @type {TokenSubGeometry} */
   get boundarySubtype() { return this.full; }
 
   get calculated() { return this.isConstrained ? this.constrained : this.full; }
 
-  get constrained() { return this.isConstrained ? this._getSubclass("constrained") : this.full; }
+  get constrained() { return this.isConstrained ? this._current("constrained") : this.full; }
 
-  get lit () { return this.isConstrainedLit ? this._getSubclass("lit") : this.full; }
+  get lit() { return this.isConstrainedLit ? this._current("lit") : this.full; }
 
-  get bright () { return this.isConstrainedBrightLit ? this._getSubclass("bright") : this.full; }
-
+  get bright() { return this.isConstrainedBrightLit ? this._current("bright") : this.full; }
 }

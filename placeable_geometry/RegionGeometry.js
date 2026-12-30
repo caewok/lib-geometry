@@ -21,6 +21,7 @@ import { Point3d } from "../3d/Point3d.js";
 import { gridUnitsToPixels } from "../util.js";
 import { Polygons3d } from "../3d/Polygon3d.js";
 import { CutawayPolygon } from "../CutawayPolygon.js";
+import { ShapeBuilder } from "../ShapeBuilder.js";
 
 
 /**
@@ -105,12 +106,7 @@ export class RegionGeometry extends PlaceableGeometry {
    * @param {RegionShape} regionShape
    * @returns {PIXI.Polygon[]}
    */
-  regionShapePolygons(regionShape) {
-    if ( regionShape.type !== "polygon" ) return regionShape.polygons;
-    const ClipperPaths = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths;
-    const cPaths = ClipperPaths.fromPolygons(regionShape.polygons);
-    return cPaths.simplifyPolygons().toPolygons();
-  }
+  regionShapePolygons(regionShape) { return ShapeBuilder.polygonsFromRegionShape(regionShape); }
 
   /**
    * Is this shape currently restricted by walls?
@@ -122,7 +118,7 @@ export class RegionGeometry extends PlaceableGeometry {
     if ( !regionD._shapeConstraints ) return false;
     const restrictionBounds = regionD._shapeConstraints.map(constraintArr => new PIXI.Polygon(constraintArr));
     for ( const r of restrictionBounds ) {
-      for ( const poly of regionShape.polygons ) {
+      for ( const poly of ShapeBuilder.polygonsFromRegionShape(regionShape) ) {
         if ( poly.overlaps(r) ) return true;
       }
     }
@@ -190,6 +186,7 @@ export class RegionGeometry extends PlaceableGeometry {
    * Create base shapes from region shapes.
    */
   _createBaseShapes() {
+    this._destroyDerivedShapes(); // Before the old base shapes are destroyed.
     const regionShapes = this.regionShapes;
     const baseShapes = this.baseShapes;
 
@@ -216,7 +213,7 @@ export class RegionGeometry extends PlaceableGeometry {
     const regionShape = this.regionShapes[i];
     const baseMethod = (this.constructor.shapeIsGridConstrained(regionShape)
       || this.constructor.shapeIsWallRestricted(regionShape, regionD))
-      ? "_instantiateRestrictedBaseShape" : "_instantiateBasicBaseShape";
+      ? "_instantiatePolygonBaseShape" : "_instantiateBasicBaseShape";
     const out = this[baseMethod](id, regionShape);
     if ( regionShape.hole ) out.reverseOrientation();
     return out;
@@ -226,124 +223,65 @@ export class RegionGeometry extends PlaceableGeometry {
    * Create shapes from the base shapes, accounting for holes.
    */
   _createShapesFromBaseShapes() {
+    this._destroyDerivedShapes();
     const regionShapes = this.regionShapes;
-    const baseShapes = this.baseShapes;
-    const shapes = this.shapes;
+    const base = this.baseShapes;
+    const prints = regionShapes.map(s => this._footprint(s));
+    const touches = (a, b) => a.some(p => p.isPositive
+      && b.some(q => q.isPositive && (p.overlaps(q) || p.envelops(q))));
 
-    // Clear the old shapes, keeping HolePrimitives. Don't destroy shapes b/c either a reused base shape or a HolePrimitive.
-    const oldShapes = new Set();
-    for ( const shape of shapes ) {
-      if ( shape.is("HoledPrimitive") ) oldShapes.add(shape);
-    }
-    shapes.length = 0;
+    // For each solid, the later holes that touch it.
+    const cuts = regionShapes.map((s, i) => s.hole ? [] : regionShapes
+      .map((h, j) => j)
+      .filter(j => j > i && regionShapes[j].hole && touches(prints[i], prints[j])));
+    const uses = new Map();
+    cuts.flat().forEach(j => uses.set(j, (uses.get(j) ?? 0) + 1));
 
-    // If no holes, we can just use the base shapes as the final primitive shapes.
-    const hasHoles = regionShapes.some(shape => shape.hole);
-    const numBaseShapes = this.baseShapes.length;
-    if ( !hasHoles ) {
-      shapes.length = numBaseShapes;
-      for ( let i = 0; i < numBaseShapes; i += 1 ) shapes[i] = baseShapes[i];
-      oldShapes.forEach(oldShape => oldShape.destroy(false));
-      return;
-    }
+    regionShapes.forEach((s, i) => {
+      if ( s.hole ) return;
+      const holes = cuts[i];
+      if ( !holes.length ) return this.shapes.push(base[i]);
 
-    // For each solid shape, combine with any overlapping holes.
-    // (Contained holes are handled using islands, below.)
-    const { pixiShapes, combinedBaseShapes } = this.#processOverlappingHoles();
+      // Keep the parametric primitives only for simple, separate, fully enclosed holes.
+      const simple = prints[i].length === 1 && holes.every(j => uses.get(j) === 1 // A child has one parent.
+        && prints[j].length === 1
+        && prints[i][0].envelops(prints[j][0])
+        && holes.every(k => k === j || !touches(prints[j], prints[k])));
 
-    // Now figure out which region shape holes correspond to which solid islands to build the actual shapes.
-    // Get the 2d shape for each base shape. Need the model shape.
-    const holeIndices = new Set(combinedBaseShapes.map((shape, idx) => shape.isHole ? idx : -1));
-    // holeIndices.delete(-1); // Can skip this because buildIslands will ignore it.
-    const islands = Polygons3d.buildIslands(pixiShapes, holeIndices);
-
-    // Actual shapes use HoledPrimitive to combine with holes, linking to the base geometric shapes.
-    // Build a shape for each islandÑeither the primitive or a combined.
-    for ( const island of islands ) {
-      let shape;
-      const solid = combinedBaseShapes[island.solidIndex];
-      if ( island.holeIndices.length ) {
-        for ( const match of oldShapes ) {
-          if ( match.solid === solid ) { oldShapes.delete(match); break; }
-        }
-        const id = `${this._shapeId(island.solidIndex)}_island`;
-
-        // For either the new or existing primitive, update the solid and holes.
-        shape ??= new HoledPrimitive(id)
-        shape.replaceSolid(solid);
-        const holes = island.holeIndices.map(idx => baseShapes[idx]);
-        holes.forEach(hole => { if ( hole ) shape.addHole(hole); });
-
-      } else shape = solid;
-      shapes.push(shape)
-    }
-    oldShapes.forEach(oldShape => oldShape.destroy(false));
+      if ( simple ) this.shapes.push(new HoledPrimitive(`${this._shapeId(i)}_island`, base[i], holes.map(j => base[j])));
+      else this.shapes.push(...this._cutShapes(i, prints[i], holes.map(j => prints[j])));
+    });
+    // With no holes, this leaves shapes equal to the base shapes.
   }
 
-  /**
-   * For each solid shape, determine if one or more holes overlap but are not contained by it.
-   * Combine these using Clipper to form 1+ solid polygons.
-   * Track index to reuse base shapes where possible.
-   * Contained holes handled separately, using islands.
-   * @returns {object}
-   *   - @prop {(PIXI.Polygon|PIXI.Ellipse|PIXI.Circle|PIXI.Circle)[]} pixiShapes       2d polygons: 1 for each base shape + any extra solids or holes
-   *   - @prop {GeometricPrimitive[]} combinedBaseShapes                                Either original base shapes or newly combined extruded polygons
-   */
-  #processOverlappingHoles() {
-    const baseShapes = this.baseShapes;
-    const numBaseShapes = this.baseShapes.length;
-    const pixiShapes = baseShapes.map(shape => shape.toPIXIShape());
-    const overlappingHoleIndices = Array.from({ length: numBaseShapes }, () => []);
-    for ( let i = 0; i < numBaseShapes; i += 1 ) {
-      if ( baseShapes[i].isHole ) continue;
-      const solid = pixiShapes[i];
-      for ( let j = 0; j < numBaseShapes; j += 1 ) {
-        if ( !baseShapes[j].isHole ) continue;
-        const hole = pixiShapes[j];
-        if ( solid.overlaps(hole) && !solid.envelops(hole) ) overlappingHoleIndices[i].push(j);
-      }
-    }
-
-    // For each solid with overlapping holes, create new solids and holes.
-    const combinedBaseShapes = [];
-    const polys2d = pixiShapes.map(shape2d => shape2d.toPolygon());
-    for ( let i = 0; i < numBaseShapes; i += 1 ) {
-      // Non-polygon PIXI shapes do not have isPositive/hole property, so add after conversion to 2d polygon.
-      if ( polys2d[i].isPositive ^ !baseShapes[i].isHole ) polys2d[i].reverseOrientation();
-    }
-
-    for ( let i = 0; i < numBaseShapes; i += 1 ) {
-      combinedBaseShapes[i] = baseShapes[i];
-      const holeIndices = overlappingHoleIndices[i];
-      if ( !holeIndices.length ) continue;
-
-      // Combine the solid with its holes.
-      const solid = polys2d[i];
-      const combinedPolys = this.#subtractHoles([solid.toPolygon()], holeIndices.map(idx => polys2d[idx]));
-
-      // Sort by solid, then area. The largest solid is the primary for this shape.
-      combinedPolys.sort((a, b) => (a.isPositive - b.isPositive) || (a.area - b.area));
-      pixiShapes[i] = combinedPolys[0];
-      pixiShapes.push(...combinedPolys.slice(1));
-      let solids = [];
-      let holes = [];
-      combinedPolys.forEach(poly => poly.isPositive ? solids.push(poly) : holes.push(poly));
-      const hasHoles = holes.length;
-
-      // The first solid (island) replaces the base shape at that index.
-      if ( solids.length ) combinedBaseShapes[i] = hasHoles
-          ? ExtrudedPolygonPrimitiveWithHoles.fromPolygon(`${baseShapes[i].id}_combined_holes`, solids[0], holes)
-            : ExtrudedPolygonPrimitive.fromPolygon(`${baseShapes[i].id}_combined`, solids[0]);
-
-      // Additional solids (islands) are added at the end.
-      for ( let j = 1, n = solids.length; j < n; j += 1 ) {
-        combinedBaseShapes.push(hasHoles
-          ? ExtrudedPolygonPrimitiveWithHoles.fromPolygon(`${baseShapes[i].id}_combined_holes`, solids[j], holes)
-            : ExtrudedPolygonPrimitive.fromPolygon(`${baseShapes[i].id}_combined`, solids[j]));
-      }
-    }
-    return { pixiShapes, combinedBaseShapes };
+  /** The 2d rings a region shape covers, including any wall restriction. */
+  _footprint(regionShape) {
+    const polys = this.regionShapePolygons(regionShape);
+    const regionD = this.placeableDocument;
+    if ( !this.constructor.shapeIsWallRestricted(regionShape, regionD) ) return polys;
+    const constraints = regionD._shapeConstraints.map(arr => new PIXI.Polygon(arr));
+    return this.#intersectConstraints(polys, constraints);
   }
+
+  _cutShapes(i, solid, holeSets) {
+    const Paths = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths;
+    let paths = Paths.fromPolygons(solid);
+    for ( const hole of holeSets ) paths = Paths.fromPolygons(hole).diffPaths(paths); // paths - hole
+    const rings = paths.clean().toPolygons();
+
+    const holeIndices = new Set();
+    rings.forEach((p, k) => { if ( !p.isPositive ) holeIndices.add(k); });
+    const opts = this.elevationZ; // No transform options, so faces stay in canvas coordinates.
+    const make = (k, id) => ExtrudedPolygonPrimitive.fromPolygon(id, rings[k].clone(), { ...opts });
+
+    return Polygons3d.buildIslands(rings, holeIndices).map((island, n) => {
+      const id = `${this._shapeId(i)}_cut${n}`;
+      if ( !island.holeIndices.length ) return make(island.solidIndex, id);
+      return new HoledPrimitive(id, make(island.solidIndex, `${id}_solid`),
+        island.holeIndices.map(k => make(k, `${id}_hole${k}`)));
+    });
+  }
+
 
   /**
    * Use the region shape polygons along with wall constraints to create the base shape for a region shape.
@@ -352,12 +290,8 @@ export class RegionGeometry extends PlaceableGeometry {
    * @param {RegionShapeData} regionShape
    * @returns {GeometricPrimitive}
    */
-  _instantiateRestrictedBaseShape(id, regionShape) {
-    let polys = this.regionShapePolygons(regionShape);
-    const constraints = this.placeableDocument._shapeConstraints;
-    if ( constraints?.length ) {
-      polys = this.#intersectConstraints(polys, constraints.map(arr => new PIXI.Polygon(arr)));
-    }
+  _instantiatePolygonBaseShape(id, regionShape) {
+    const polys = this._footprint(regionShape);
 
     let opts = this._shapeDimensions(regionShape);
     if ( regionShape.type === "ring" ) opts = opts.outer;
@@ -401,9 +335,10 @@ export class RegionGeometry extends PlaceableGeometry {
 
       case "cone": {
         // For flat cones, just create an extruded triangle.
-        const angle = regionShape.angle;
-        if ( regionShape.type === "flat" ) out =  ConePrimitive.createFlatPrimitive(id, angle);
-        else out = ConePrimitive.create(id, angle, { curvature: regionShape.curvature, density: PIXI.Circle.approximateVertexDensity(regionShape.radius) });
+        out = ConePrimitive.create(id, regionShape.angle, {
+          curvature: regionShape.curvature,
+          density: PIXI.Circle.approximateVertexDensity(regionShape.radius)
+        });
         break;
       }
 
@@ -416,11 +351,7 @@ export class RegionGeometry extends PlaceableGeometry {
       case "grid":
       case "token":
 
-      default: { /* eslint-disable-line no-fallthrough */
-        const opts = this._shapeDimensions(regionShape);
-        out = ExtrudedPolygonPrimitive.fromPolygon(id, this.regionShapePolygons(regionShape)[0], opts);
-        break;
-      }
+      default: return this._instantiatePolygonBaseShape(id, regionShape);
     }
     if ( regionShape.hole ) out.reverseOrientation();
     return out;
@@ -439,47 +370,46 @@ export class RegionGeometry extends PlaceableGeometry {
     return polyPaths.clean().toPolygons();
   }
 
-  /**
-   * Subtract hole polygons from solid polygons using Clipper.
-   * @param {PIXI.Polygon|PIXI.Circle|PIXI.Ellipse[]} solids
-   * @param {PIXI.Polygon|PIXI.Circle|PIXI.Ellipse[]} holes
-   * @returns {PIXI.Polygon[]} Object containing solid and hole polygons.
-   */
-  #subtractHoles(solids, holes) {
-    // Only required if a solid overlaps but does not envelop a hole.
-    // Calculate boolean difference (solid - hole).
-    const ClipperPaths = CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths;
-    const solidPaths = ClipperPaths.fromPolygons(solids);
-    const holePaths = ClipperPaths.fromPolygons(holes);
-    return holePaths
-      .diffPaths(solidPaths)
-      .clean()
-      .toPolygons();
-  }
-
   // ----- NOTE: Shape Updating -----
 
   _update() {
-    // console.debug(`RegionGeometry|_update ${this.placeableDocument.name} (${this.placeableId})`);
+    // Always rebuild combined shapes.
+    // Moving a hole changes which solids it cuts, even when no base shape is rebuilt.
+    // Elevation changes also have to reach the combined copies.
+    const flags = this.activeUpdates;
+    const structural = flags.has("shapes") || flags.has("wallRestriction") || flags.has("shapeConstraints");
 
-    if ( this.activeUpdates.has("shapes")
-      || this.activeUpdates.has("wallRestriction")
-      || this.activeUpdates.has("shapeConstraints") ) {
-
-      const { deleted, added } = this._updateBaseShapes();
-
-      // For deleted shapes, remove from any parent and destroy.
-      for ( const deletedShape of deleted ) {
-        if ( !deletedShape.parent ) continue;
-        deletedShape.parent.removeChild(deletedShape);
-        deletedShape.destroy();
+    if ( structural || flags.has("elevation") ) {
+      this._destroyDerivedShapes(); // Before any base shape is destroyed.
+      if ( structural ) {
+        for ( const shape of this._updateBaseShapes().deleted ) {
+          shape.parent?.removeChild(shape);
+          shape.destroy();
+        }
       }
       this._updateTransforms();
-      if ( deleted.size || added.size ) this._createShapesFromBaseShapes();
-
-    } else if ( this.activeUpdates.has("elevation") ) this._updateTransforms();
-
+      this._createShapesFromBaseShapes();
+    }
     super._update();
+  }
+
+  destroy() {
+    this._destroyDerivedShapes(); // First, so no base shape gets destroyed twice.
+    this.baseShapes.forEach(shape => shape.destroy());
+    this.baseShapes.length = 0;
+    super.destroy(); // this.shapes is now empty.
+  }
+
+  /** Destroy the holed and combined shapes, keeping the base shapes. */
+  _destroyDerivedShapes() {
+    const base = new Set(this.baseShapes);
+    for ( const shape of this.shapes ) {
+      if ( base.has(shape) ) continue;
+      const kids = [...(shape.children ?? [])];
+      shape.destroy(false);
+      kids.filter(k => !base.has(k)).forEach(k => k.destroy());
+    }
+    this.shapes.length = 0;
   }
 
   /**
@@ -515,9 +445,9 @@ export class RegionGeometry extends PlaceableGeometry {
         baseShapes[i] = reusedShape;
       } else {
         const baseShape = this._createBaseShape(i);
-        this._updateShapeDimensions(i);
+        baseShapes[i] = baseShape; // First
+        this._updateShapeDimensions(i); // Then size it.
         added.add(baseShape);
-        baseShapes[i] = baseShape;
       }
       this.structuralSignatureMap.set(baseShapes[i], newSignature);
     }
@@ -554,10 +484,12 @@ export class RegionGeometry extends PlaceableGeometry {
     if ( shape.isHole ^ regionShape.hole ) shape.reverseOrientation();
 
     if ( regionShape.type === "ring" ) {
+
+
       const regionD = this.placeableDocument;
       const restricted = this.constructor.shapeIsGridConstrained(regionShape)
         || this.constructor.shapeIsWallRestricted(regionShape, regionD);
-      if ( restricted ) opts = opts.outer;
+      if ( restricted || !opts.inner ) opts = opts.outer;
       else {
         shape.solid.setPosition(opts.outer.center);
         shape.solid.setRotation(opts.outer.angles);
@@ -589,29 +521,27 @@ export class RegionGeometry extends PlaceableGeometry {
    * @returns {string}
    */
   _getStructuralSignature(regionShape) {
-    // Note: Translation (x, y) might change overlap status, correctly forcing a rebuild.
-    const isRestricted = this.isWallRestricted && this.constructor.shapeIsWallRestricted(regionShape, this.placeableDocument);
-    const parts = [
-      regionShape.type,
-      regionShape.isAffectedByGrid ? "grid" : "gridless",
-      isRestricted ? "restricted" : "unrestricted",
-    ];
+    // Polygon-like, grid-constrained and wall-restricted shapes are built from their 2d polygons,
+    // so sign those polygons directly. Circles, rectangles and the like can still be moved
+    // and scaled without a rebuild.
+    const regionD = this.placeableDocument;
+    const cl = this.constructor;
+    const restricted = cl.shapeIsWallRestricted(regionShape, regionD); // Same test as _createBaseShape.
+    const baked = restricted
+      || cl.shapeIsGridConstrained(regionShape)
+      || !["circle", "ellipse", "rectangle", "line", "cone", "ring"].includes(regionShape.type);
+    const parts = [regionShape.type, `hole:${regionShape.hole}`, `baked:${baked}`];
 
-    // Append type-specific properties that fundamentally alter the underlying geometry.
-    const keys = [];
-    switch ( regionShape.type ) {
-      case "emanation": keys.push("radius"); break;
-      case "cone": keys.push("angle", "curvature", "radius"); break;
-      case "polygon": keys.push("points"); break;
-      case "ring": {
-        if ( (regionShape.radius - regionShape.innerWidth) > 0 ) keys.push("innerWidth", "outerWidth", "radius");
-        else keys.push("innerWidth", "outerWidth"); // Treat as cylinder, so radius handled via dimensions.
-        break;
+    if ( baked ) {
+      for ( const poly of this.regionShapePolygons(regionShape) ) {
+        parts.push(`${poly.isPositive}:${poly.points.join(",")}`);
       }
-      case "grid": keys.push("offsets"); break;
+      if ( restricted ) parts.push(JSON.stringify(regionD._shapeConstraints));
+    } else if ( regionShape.type === "cone" ) {
+      parts.push(regionShape.angle, regionShape.curvature, regionShape.radius);
+    } else if ( regionShape.type === "ring" ) {
+      parts.push(regionShape.radius, regionShape.innerWidth, regionShape.outerWidth);
     }
-    parts.push(...keys.map(key => `${key}:${signatureValue(regionShape[key])}`));
-    if ( regionShape.type === "grid" ) parts.push(`g:${canvas.grid.type}:${canvas.grid.sizeX}:${canvas.grid.sizeY}`);
     return parts.join("|");
   }
 
@@ -652,7 +582,7 @@ export class RegionGeometry extends PlaceableGeometry {
         dims.set(regionShape.width, regionShape.height, zHeight);
 
         // Rectangle anchors from user-defined position.
-        // Those represent percentage anchors from 0Ð1. Conform to the unit cube from -0.5 to 0.5.
+        // Those represent percentage anchors from 01. Conform to the unit cube from -0.5 to 0.5.
         anchors.set(0.5 - regionShape.anchorX, 0.5 - regionShape.anchorY, 0);
         break;
 
@@ -666,8 +596,12 @@ export class RegionGeometry extends PlaceableGeometry {
 
       case "ring": {
         const outerRadius = regionShape.radius + regionShape.outerWidth;
-        const innerRadius = regionShape.radius;
+        const innerRadius = regionShape.radius - regionShape.innerWidth;
         dims.set(outerRadius * 2, outerRadius * 2, zHeight);
+        if ( innerRadius.almostLessThan(0) ) return {
+          outer: { center, angles, dims, anchors, topZ, bottomZ },
+          inner: null,
+        }
         return {
           outer: { center, angles, dims, anchors, topZ, bottomZ },
           inner: { center, angles, dims: dims.clone().set(innerRadius * 2, innerRadius * 2, zHeight), anchors, topZ, bottomZ },
@@ -684,37 +618,6 @@ export class RegionGeometry extends PlaceableGeometry {
     }
 
     return { center, angles, dims, anchors, topZ, bottomZ };
-  }
-
-  /**
-   * Polygon, circle, or ellipse that represents the shape.
-   * Rectangles ignored as a 4-point polygon will be transformed to a Quad3d in ModelGeometricPrimitive
-   * Used instead of just regionShape.polygons where feasible, because shapes other than polygon may be more efficient.
-   * @param {RegionShape} regionShape
-   * @returns {PIXI.Polygon[]|PIXI.Ellipse[]|PIXI.Circle[]|PIXI.Circle[2]} Pixi shape, or two circles for rings.
-   */
-  _shapeToPIXI(regionShape) {
-    // TODO: In theory, rotation can be handled by the shape dimension update. But would need to rotate
-    // everything (holes) if the shape itself is rotated, plus additional handling if holes are rotated.
-    // Probably not worth it...
-    if ( regionShape.rotation ) return this.regionShapePolygons(regionShape);
-
-    switch ( regionShape.type ) {
-      case "circle":  return [new PIXI.Circle(regionShape.x, regionShape.y, regionShape.radius)];
-      case "ellipse": return [new PIXI.Ellipse(regionShape.x, regionShape.y, regionShape.radiusX, regionShape.radiusY)];
-      case "ring": {
-        const innerRadius = regionShape.radius - regionShape.innerWidth;
-        const outerRadius = regionShape.radius + regionShape.outerWidth;
-        const outer = new PIXI.Circle(regionShape.x, regionShape.y, outerRadius)
-        if ( innerRadius > 0 ) {
-          const inner = new PIXI.Circle(regionShape.x, regionShape.y, innerRadius);
-          return [outer, inner];
-        }
-        return outer;
-      }
-      default: return this.regionShapePolygons(regionShape);
-    }
-
   }
 
   // ----- NOTE: Levels ----- //

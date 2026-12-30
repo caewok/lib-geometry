@@ -464,13 +464,13 @@ export class ObstacleOcclusionTest {
   #geometriesOcclude(geoms, rayOrigin, rayDirection) {
     const rayEnd = rayOrigin.add(rayDirection, tmpPt1);
     return geoms.some(geom => this.#geomWithinRayBounds(geom, rayOrigin, rayEnd)
-      && (geom.rayIntersection(rayOrigin, rayDirection) !== null));
+      && (geom.intersectsRay(rayOrigin, rayDirection)));
   }
 
   #subGeometriesOcclude(geoms, rayOrigin, rayDirection, geomSubtypeFn = () => "calculated") {
     const rayEnd = rayOrigin.add(rayDirection, tmpPt1);
     return geoms.some(geom => this.#geomWithinRayBounds(geom, rayOrigin, rayEnd)
-      && geom[geomSubtypeFn(geom)].rayIntersection(rayOrigin, rayDirection));
+      && geom[geomSubtypeFn(geom)].intersectsRay(rayOrigin, rayDirection));
   }
 
   /**
@@ -488,7 +488,7 @@ export class ObstacleOcclusionTest {
     const rayEnd = rayOrigin.add(rayDirection, tmpPt1);
     const geoms = this.obstacleGeometries.terrainWalls.filter(geom => this.#geomWithinRayBounds(geom, rayOrigin, rayEnd));
     for ( const geom of geoms ) {
-      if ( !geom.rayIntersection(rayOrigin, rayDirection) ) continue;
+      if ( !geom.intersectsRay(rayOrigin, rayDirection) ) continue;
       if ( limitedOcclusion++ ) return true;
     }
     return false;
@@ -507,7 +507,7 @@ export class ObstacleOcclusionTest {
       if ( geom.edge.applyThreshold(this.config.senseType, rayOrigin) ) continue;
 
       // If an intersection is found, we can stop.
-      if ( geom.rayIntersection(rayOrigin, rayDirection) ) return true;
+      if ( geom.intersectsRay(rayOrigin, rayDirection) ) return true;
 
     }
     return false;

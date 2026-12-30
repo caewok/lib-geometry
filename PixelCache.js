@@ -13,7 +13,7 @@ import { extractPixels } from "./extract-pixels.js";
 import { roundFastPositive, bresenhamLine, bresenhamLineIterator, trimLineSegmentToPixelRectangle, clamp } from "./util.js";
 import { Draw } from "./Draw.js";
 import { MatrixFloat32 } from "./Matrix.js";
-import { ModelMatrix2dAnchorInverse } from "./ModelMatrix.js";
+import { buildModelMatrixClass } from "./ModelMatrix.js";
 import { AABB2d } from "./AABB.js";
 import * as MarchingSquares from "./marchingsquares-esm.js";
 
@@ -43,6 +43,13 @@ import * as MarchingSquares from "./marchingsquares-esm.js";
  * move from the local pixels to canvas pixels.
  * Transforms apply from the cache center by default.
  */
+
+const ModelMatrix2dAnchorInverse = buildModelMatrixClass({
+  dims: 3,
+  matrixClass: MatrixFloat32,
+  inverse: true,
+  anchor: true,
+});
 
 export class LocalCoordinateCache extends AABB2d {
 
@@ -3298,14 +3305,14 @@ function pointsToPolygonOrRectangle(pts) {
 
   // All points must be distinct. Don't use key because it rounds to nearest pixel.
   const uniquePoints = new Set(pts.map(pt => `${pt}`));
-  if ( uniquePoints.size !== 4 ) return PIXI.Polygon(pts);
+  if ( uniquePoints.size !== 4 ) return new PIXI.Polygon(pts);
 
   // Requires exactly two unique x and two unique y points.
   const xCoords = new Set(pts.map(p => p.x));
   const yCoords = new Set(pts.map(p => p.y));
 
   // An axis-aligned rectangle has exactly 2 unique x and 2 unique y.
-  if ( !(xCoords.size === 2 && yCoords.size === 2) ) return PIXI.Polygon(pts);
+  if ( !(xCoords.size === 2 && yCoords.size === 2) ) return new PIXI.Polygon(pts);
 
   // Build the rectangle.
   const xMinMax = Math.minMax(...pts.map(pt => pt.x));

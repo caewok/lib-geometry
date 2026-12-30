@@ -55,7 +55,7 @@ export class Sphere {
   }
 
   /** @type {Point3d} */
-  center = new Point3d();
+  center = Point3d.tmp;
 
   /** @type {boolean} */
   isHole = false;
@@ -69,8 +69,18 @@ export class Sphere {
     if ( radius ) this.radius = radius;
   }
 
+  release() {
+    this.center.release();
+    this.#radius = 0;
+    this.#radiusSquared = 0;
+  }
 
-  invertRole() { this.isHole = !this.isHole; }
+  points() { return [this.center.clone()]; }
+
+  get centroid() { return this.center; }
+
+
+  invertRole() { this.isHole = !this.isHole; return this; }
 
   transform(M) {
     const out = this.clone();
@@ -116,7 +126,7 @@ export class Sphere {
     const { center, radius } = this;
     this.#aabb.min.set(center.x - radius, center.y - radius, center.z - radius);
     this.#aabb.max.set(center.x + radius, center.y + radius, center.z + radius);
-    return this.aabb;
+    return this.#aabb;
   }
 
   clone(out) {

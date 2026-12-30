@@ -10,7 +10,7 @@ import { GeometricPrimitive } from "./GeometricPrimitive.js";
 import { MatrixFloat32 } from "../Matrix.js";
 import { isAxisAlignedRectangle } from "../util.js";
 import { Point3d } from "../3d/Point3d.js";
-import { getHexagonalShape } from "../placeable_vertices/BasicVertices.js";
+import { getHexagonalShape, SphereVertices } from "../placeable_vertices/BasicVertices.js";
 import { Polygon3d, Quad3d, Ellipse3d, Circle3d } from "../3d/Polygon3d.js";
 import { Sphere } from "../3d/Sphere.js";
 import { HorizontalQuadVertices } from "../placeable_vertices/BasicVertices.js";
@@ -164,12 +164,7 @@ export class QuadPrimitive extends InstancedGeometricPrimitive {
     };
     const cutaways = poly.cutaway(start, end, opts);
 
-    // Reverse orientation if the shape is a hole. Cutaway holes are isPositive === true.
-    const isHole = this.isHole;
-    cutaways.forEach(poly => {
-      if ( poly.isPositive ^ isHole ) poly.reverseOrientation();
-    });
-    return cutaways
+    return this._orientCutaways(cutaways);
   }
 
   /**
@@ -260,12 +255,7 @@ export class VerticalQuadPrimitive extends QuadPrimitive {
     };
     const cutaways = poly.cutaway(start, end, opts);
 
-    // Reverse orientation if the shape is a hole. Cutaway holes are isPositive === true.
-    const isHole = this.isHole;
-    cutaways.forEach(poly => {
-      if ( poly.isPositive ^ isHole ) poly.reverseOrientation();
-    });
-    return cutaways
+    return this._orientCutaways(cutaways);
   }
 
   prototypeFacesOutward() {
@@ -369,12 +359,12 @@ class ExtrudedInstancePrimitive extends InstancedGeometricPrimitive {
    * @param {object} [opts]                 Options passed to child classes
    * @returns {number|null} Z-value in pixel units or null if not within the shape.
    */
-  elevationAtCanvasLocation(canvasLoc, opts) {
+  elevationAtCanvasLocation(canvasLoc) {
     // Shoot ray straight down; test only top faces.
     using rayOrigin = Point3d.tmp.set(canvasLoc.x, canvasLoc.y, 1e10);
     using rayDirection = Point3d.tmp.set(0, 0, -1);
-    const ix = this.rayIntersection(rayOrigin, rayDirection, { faces: this.topFaces });
-    return ix ? ix.z : null;
+    const t = this.rayIntersection(rayOrigin, rayDirection, { faces: this.topFaces, maxT: Infinity });
+    return t === null ? null : 1e10 - t;
   }
 
   /**
@@ -400,12 +390,7 @@ class ExtrudedInstancePrimitive extends InstancedGeometricPrimitive {
     };
     const cutaways = poly.cutaway(start, end, opts);
 
-    // Reverse orientation if the shape is a hole. Cutaway holes are isPositive === true.
-    const isHole = this.isHole;
-    cutaways.forEach(poly => {
-      if ( poly.isPositive ^ isHole ) poly.reverseOrientation();
-    });
-    return cutaways
+    return this._orientCutaways(cutaways);
   }
 
   // ----- NOTE: Drawables ----- //
@@ -582,12 +567,12 @@ export class HexagonCylinderPrimitive extends ExtrudedInstancePrimitive {
   static _instanceVO;
 
   /**
-   * Determine all top, bottom, and mid corners along with midpoints between for the
-   * hexagon cylinder.
-   * @returns {object}
+   * Calculate internal points for bottom, middle, and top elevations.
+   * @param {InternalPoints} ip       Object in which to store the points
+   * @returns {InternalPoints}
    */
-  getInternalPoints() {
-    return this.constructor.calculatePolygonCylinderInternalPoints(this.topFaces[0], this.bottomFaces[0]);
+  _generateInternalPoints(ip) {
+    return this.constructor.calculatePolygonCylinderInternalPoints(this.topFaces[0], this.bottomFaces[0], ip);
   }
 }
 
@@ -642,14 +627,14 @@ export class CylinderPrimitive extends ExtrudedInstancePrimitive {
   static _instanceVO;
 
   /**
-   * Determine all top, bottom, and mid corners along with midpoints between for the cylinder.
-   * Splits the circle into 8 points.
-   * @returns {object}
+   * Calculate internal points for bottom, middle, and top elevations.
+   * @param {InternalPoints} ip       Object in which to store the points
+   * @returns {InternalPoints}
    */
-  getInternalPoints() {
+  _generateInternalPoints(ip) {
     const top = this.topFaces[0].toPolygon3d({ density: 8 })
     const bottom = this.bottomFaces[0].toPolygon3d({ density: 8 })
-    return this.constructor.calculatePolygonCylinderInternalPoints(top, bottom);
+    return this.constructor.calculatePolygonCylinderInternalPoints(top, bottom, ip);
   }
 
   /**
@@ -715,44 +700,105 @@ export class SpherePrimitive extends InstancedGeometricPrimitive {
 
   static generateInstanceVertices() {
     const vo = new VertexObject();
-    const pts = this.prototypeFaces[0].pointsLattice(10 / canvas.grid.size);
-    const tris = Sphere.triangulate(pts)
-    vo.vertices = tris.toVertices({ addNormals: true });
+    vo.vertices = SphereVertices.calculateSphericalVertices({ density: 200 }); // xyz + normal
     vo.hasNormals = true;
     vo.hasUVs = false;
     vo.condense(vo);
     return vo;
   }
 
-  /**
-   * Determine all top, bottom, and mid corners along with midpoints between for the sphere.
-   * Uses a icosahedron (12 points) + center.
-   * @returns {object}
-   */
-  getInternalPoints() {
-    const center = this.faces[0].center;
-    const pts = this.faces[0].pointsLattice({ count: 12 }); // icosahedron
+  static flipWinding(indices) {
+    for ( let i = 0; i < indices.length; i += 3 ) {
+      [indices[i], indices[i + 2]] = [indices[i + 2], indices[i]];
+    }
+  }
 
-    // A somewhat arbitrary categorization of points.
-    return {
-      center,
-      top: {
-        corners: [pts[8], pts[10]],
-        mids: [pts[4], pts[6]],
-      },
-      middle: {
-        corners: [pts[0], pts[3]],
-        mids: [pts[1], pts[2]],
-      },
-      bottom: {
-        corners: [pts[9], pts[11]],
-        mids: [pts[5], pts[7]],
-      },
-    };
+  static _generateReversedVO() {
+    const vo = this.generateInstanceVertices();
+    this.flipWinding(vo.indices);
+    const v = vo.vertices;
+    for ( let i = 0; i < v.length; i += 6 ) {
+      for ( let j = 3; j < 6; j += 1 ) v[i + j] *= -1; // Point normals inward.
+    }
+    return vo;
+  }
+
+  // The base version reads face.points, which Sphere doesn't provide as an array.
+  _generateModelVertices(vo) {
+    this.modelVerticesVersion += 1;
+    const src = this.instanceVO; // Already reversed if needed.
+    const M = this.worldMatrix;
+    const N = M.invert().transpose(); // For normals under non-uniform scale.
+    const v = src.vertices.slice();
+    using p = Point3d.tmp;
+    for ( let i = 0; i < v.length; i += 6 ) {
+      p.set(v[i], v[i + 1], v[i + 2]);
+      M.multiplyPoint3d(p, p);
+      v.set([p.x, p.y, p.z], i);
+      p.set(v[i + 3], v[i + 4], v[i + 5]);
+      N.multiplyPoint3d(p, p, 0);
+      p.normalize(p);
+      v.set([p.x, p.y, p.z], i + 3);
+    }
+    const indices = src.indices.slice();
+    if ( Polygon3d.isMirroringTransform(M) ) this.constructor.flipWinding(indices);
+    Object.assign(vo, { vertices: v, indices, hasNormals: true, hasUVs: false });
+    return vo;
   }
 
   /**
+   * Calculate internal points for bottom, middle, and top elevations.
+   * Uses a icosahedron (12 points) + center.
+   * @param {InternalPoints} ip       Object in which to store the points
+   * @returns {InternalPoints}
+   */
+  _generateInternalPoints(ip) {
+    const M = this.worldMatrix;
+    const proto = this.prototypeFaces[0];
+    ip.center = M.multiplyPoint3d(proto.center, new Point3d());
+    const pts = proto.pointsLattice({ count: 12 }).map(pt => M.multiplyPoint3d(pt, pt));
+    ip.top.corners = [pts[8], pts[10]];
+    ip.top.mids = [pts[4], pts[6]];
+    ip.middle.corners = [pts[0], pts[3]];
+    ip.middle.mids = [pts[1], pts[2]];
+    ip.bottom.corners = [pts[9], pts[11]];
+    ip.bottom.mids = [pts[5], pts[7]];
+    return ip;
+  }
+
+  /**
+   * Solve the ray-sphere quadratic for a ray intersection of the spehere.
+   * Do it in prototype space, so it handles ellipsoids and rotation.
+   * This also avoids throwing an error because the Sphere has no plane.
+   */
+  rayIntersection(rayOrigin, rayDirection, opts = {}) {
+    const toLocal = this.worldMatrix.invert();
+    using o = toLocal.multiplyPoint3d(rayOrigin);
+    using d = toLocal.multiplyPoint3d(rayDirection, Point3d.tmp, 0); // w = 0: a direction.
+    const { center, radiusSquared } = this.prototypeFaces[0];
+    using oc = o.subtract(center);
+
+    const a = d.dot(d);
+    const b = 2 * oc.dot(d);
+    const disc = (b * b) - (4 * a * (oc.dot(oc) - radiusSquared));
+    if ( !a || disc <= 0 ) return null; // Miss or graze.
+
+    const root = Math.sqrt(disc);
+    const s = this.reversed ? -1 : 1; // +1 enters material.
+    const crossings = [
+      { t: (-b - root) / (2 * a), s, ds: null },
+      { t: (-b + root) / (2 * a), s: -s, ds: null },
+    ];
+    const C = this.constructor;
+    return C.firstBlockedT(C.clusterCrossings(crossings), { ...opts, direction: this.direction });
+  }
+
+  validate() { return this.prototypeFaces[0].radius > 0; }
+
+  /**
    * Slice this 3d shape with a vertical plane, returning 2d cross-section(s).
+   * A vertical plane always cuts an ellipsoid in an ellipse. Solve for it exactly,
+   * for any rotation and scale.
    * @param {PIXI.Point} start     Starting point of the slice on the XY plane
    * @param {PIXI.Point} end        Ending point of the slice on the XY plane
    * @returns {CutawayPolygon[]}
@@ -761,42 +807,40 @@ export class SpherePrimitive extends InstancedGeometricPrimitive {
     if ( start.almostEqual(end) ) return [];
     if ( !this.aabb.overlapsSegment(start, end, ["x", "y"]) ) return [];
 
-    // If this object is rotated such that the top face is not parallel to XY, cutawayBasicShape will fail.
-    const rot = this.modelMatrix.rotation;
-    if ( rot.x || rot.y ) return super.verticalSlice(start, end);
+    using dir = PIXI.Point.tmp;
+    end.subtract(start, dir).normalize(dir);
 
-    const { center, radius } = this.faces[0];
-    using dirXY = PIXI.Point.tmp;
-    end.subtract(start, dirXY).normalize(dirXY);
+    // The slice plane is start + u*dir + z*up. Move it into prototype space.
+    const toLocal = this.worldMatrix.invert();
+    using o = toLocal.multiplyPoint3d(Point3d.tmp.set(start.x, start.y, 0));
+    using du = toLocal.multiplyPoint3d(Point3d.tmp.set(dir.x, dir.y, 0), Point3d.tmp, 0);
+    using dz = toLocal.multiplyPoint3d(Point3d.tmp.set(0, 0, 1), Point3d.tmp, 0);
+    const { center, radiusSquared } = this.prototypeFaces[0];
+    using w = o.subtract(center);
 
-    // Define the normal of the vertical slicing plane.
-    const normalXY = PIXI.Point.tmp.set(-dirXY.y, dirXY.x);
+    // Solve |w + u*du + z*dz|^2 = r^2 for (u, z).
+    const a = du.dot(du);
+    const h = du.dot(dz);
+    const c = dz.dot(dz);
+    const bu = w.dot(du);
+    const bz = w.dot(dz);
+    const det = (a * c) - (h * h);
+    const u0 = ((h * bz) - (c * bu)) / det;
+    const z0 = ((h * bu) - (a * bz)) / det;
+    const K = radiusSquared - w.dot(w) - ((bu * u0) + (bz * z0));
+    if ( !(K > 0) ) return []; // Miss or graze.
 
-    // Calculate the perpendicular distance from the sphere's center to the plane.
-    using delta = PIXI.Point.tmp;
-    center.to2d(delta).subtract(start, delta);
-    const distToPlane = Math.abs(delta.dot(normalXY));
+    const n = 48;
+    const pts = [];
+    for ( let i = 0; i < n; i += 1 ) {
+      const theta = (2 * Math.PI * i) / n;
+      const z = Math.sqrt((K * a) / det) * Math.sin(theta);
+      const u = (Math.sqrt(K / a) * Math.cos(theta)) - ((h / a) * z);
+      pts.push(u0 + u, z0 + z);
+    }
 
-    // Check for intersection
-    if ( distToPlane > radius ) return []; // Plane misses sphere entirely.
-
-    // Calculate the radius of the resulting 2d circle.
-    // Use Math.max to prevent NaN due to minor floating point inaccuracies if distToPlane === radius.
-    const circleRadius = Math.sqrt(Math.max(0, (radius ** 2)- (distToPlane ** 2)));
-    if ( circleRadius.almostEqual(0) ) return [];
-
-    // Calculate the center of the 2d circle mapped to the plane's coordinate system.
-    const distAlongPlane = delta.dot(dirXY);
-    using circleCenter = PIXI.Point.tmp.set(distAlongPlane, center.z);
-
-    // Convert to cutaway.
-    // TODO: Add CutawayCircle and CutawayEllipse classes
-    const circle = new PIXI.Circle(circleCenter.x, circleCenter.y, circleRadius);
-
-    const cutaway = CutawayPolygon.fromCutawayPoints(circle.toPolygon().points, start, end);
-    // Reverse orientation if the shape is a hole.
-    if ( cutaway.isPositive ^ !this.isHole ) cutaway.reverseOrientation();
-    return [cutaway];
+    const cutaway = CutawayPolygon.fromCutawayPoints(pts, start, end);
+    return this._orientCutaways([cutaway]);
   }
 
   // ----- NOTE: Debug ----- //

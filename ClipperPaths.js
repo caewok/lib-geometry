@@ -37,8 +37,6 @@ export class ClipperPaths {
    */
   is(typeName) { return this.constructor.TYPE_HIERARCHY.includes(typeName); }
 
-
-
   /** @type {number} */
   #scalingFactor = CONST.CLIPPER_SCALING_FACTOR;
 
@@ -62,6 +60,8 @@ export class ClipperPaths {
     }
     this.#scalingFactor = value;
   }
+
+
 
   // ----- NOTE: Static polygon helpers ----- //
 
@@ -470,6 +470,7 @@ export class ClipperPaths {
 
   /**
    * Using other as a subject, take the difference of this ClipperPaths.
+   * other - this.
    * @param {ClipperPaths} other
    * @returns {ClipperPaths}
    */
@@ -593,7 +594,7 @@ export class ClipperPaths {
     const c = new ClipperLib.Clipper();
     const solution = new this(undefined, { scalingFactor });
     c.AddPaths(subject.paths, ClipperLib.PolyType.ptSubject, true);
-    c.AddPaths(clip.paths, ClipperLib.PolyType.ptClip, true);
+    if ( clip ) c.AddPaths(clip.paths, ClipperLib.PolyType.ptClip, true);
     c.Execute(clipType, solution.paths, subjFillType, clipFillType);
     return solution;
   }

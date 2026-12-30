@@ -99,7 +99,6 @@ const LevelCalculationsMixin = superclass => class extends superclass {
   /** @type {number} */
   static alphaThreshold(level) { return level[this.LEVEL_TYPE].alphaThreshold || 0; }
 
-
   get level() { return this.placeableDocument; }
 
   /**
@@ -120,7 +119,7 @@ const LevelCalculationsMixin = superclass => class extends superclass {
     const placeableD = this.placeableDocument;
     if ( !canvas.scene.levels.has(levelId) ) return !levelId;
     if ( placeableD.id === levelId ) return true;
-    return !placeableD.visibility.levels.has(levelId);
+    return placeableD.visibility.levels.has(levelId);
   }
 
   // ----- NOTE: Scene texture characteristics ----- //
@@ -137,11 +136,14 @@ const LevelCalculationsMixin = superclass => class extends superclass {
   static tileCenter(levelD) {
     const cache = this.cacheManager.pixelCacheForDocument(levelD);
     if ( !cache ) return canvas.scene.dimensions.sceneRect.center;
+
+    const elevZ = gridUnitsToPixels(this.constructor.LEVEL_TYPE === "background"
+      ? levelD.elevation.base : levelD.elevation.top);
     const { width, height } = cache;
     using TL = cache._toCanvasCoordinates(0, 0);
     using BR = cache._toCanvasCoordinates(width, height);
     using mid = PIXI.Point.midPoint(TL, BR);
-    return Point3d.tmp.set(mid.x, mid.y, gridUnitsToPixels(levelD.elevation.base));
+    return Point3d.tmp.set(mid.x, mid.y, elevZ);
   }
 
   /**

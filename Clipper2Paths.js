@@ -539,6 +539,7 @@ export class Clipper2Paths {
 
   /**
    * Using other as a subject, take the difference of this Clipper2Paths.
+   * other - this.
    * @param {Clipper2Paths} other
    * @returns {Clipper2Paths}
    */
@@ -546,7 +547,7 @@ export class Clipper2Paths {
     fillRule ??= Clipper2.FillRule.EvenOdd;
     const out = new this.constructor();
     out.scalingFactor = this.scalingFactor;
-    out.paths = Clipper2.Clipper.Difference(this.paths, other.paths, fillRule);
+    out.paths = Clipper2.Clipper.Difference(other.paths, this.paths, fillRule);
     return out;
   }
 

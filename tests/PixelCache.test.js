@@ -776,5 +776,5 @@ quench.registerBatch(`${MODULE_ID}.libGeometry.tile-pixel-cache`, (context) => {
         });
     });
   });
-}, { displayName: "TileDocumentPixelCache Integration" });
+}, { displayName: "libGeometry: TileDocumentPixelCache Integration" });
 }
