@@ -1034,7 +1034,7 @@ export function elementsByIndex(arr, indices) {
  * 3. No closed point
  * @returns {PIXI.Polygon}    This polygon
  */
-function clean({epsilon = 1e-8, epsilonCollinear = 1e-12} = {}) {
+function clean({ epsilon = 1e-8, epsilonCollinear = 1e-12 } = {}) {
   if ( this.points.length < 4 ) return this; // Less than two points.
 
   const orient2d = foundry.utils.orient2dFast;
@@ -1054,7 +1054,7 @@ function clean({epsilon = 1e-8, epsilonCollinear = 1e-12} = {}) {
     seamClean = true;
 
     // Is the last point a duplicate of the first?
-    if ( result[0].almostEqual(result.at(-1)) ) {
+    if ( result[0].almostEqual(result.at(-1), epsilon) ) {
       result.pop().release();
       seamClean = false;
       continue;
