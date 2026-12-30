@@ -115,7 +115,7 @@ function clipperClip(poly, { cliptype = ClipperLib.ClipType.ctUnion } = {}) {
  */
 function convexHull(points) {
   const ln = points.length;
-  if ( ln <= 1 ) return points;
+  if ( ln <= 1 ) return new PIXI.Polygon(points);
 
   const newPoints = [...points];
   newPoints.sort(convexHullCmpFn);
