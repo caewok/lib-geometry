@@ -395,6 +395,7 @@ function segmentIntersectionsGeometric(a, b) {
  * @returns {PIXI.Point[]} Points in order from left to right, top to bottom.
  */
 function pointsLattice({ spacing = 1, startAtEdge = false } = {}) {
+  spacing = Math.min(this.radius - 1, spacing); // Avoid spacing that exceeds the circle radius.
   const cir = startAtEdge ? this : new PIXI.Circle(this.x, this.y, Math.max(this.radius - spacing, 1));
   const bounds = cir.getBounds();
   const pts = bounds.pointsLattice({ spacing, startAtEdge: true }); // Start at edge b/c already padded the polygon.
