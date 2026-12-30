@@ -74,8 +74,8 @@ function* iterateEdges({close = true} = {}) {
   yield new Segment(b, c);
 
   const d = PIXI.Point.tmp.set(this.x, this.y + this.height);
-  yield { a: c, b: d };
-  if ( close ) new Segment(d, a);
+  yield Segment(c, d);
+  if ( close ) yield new Segment(d, a);
 }
 
 /**
