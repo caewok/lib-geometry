@@ -1287,6 +1287,9 @@ function pointsLattice({ spacing = 1, startAtEdge = false } = {}) {
  * @returns {PIXI.Point|null}
  */
 function interiorPoint() {
+  // Handle degenerate polygons
+  if ( this.points < 6 ) return null;
+
   // Pick a scanline y that doesn't pass exactly through a vertex to avoid degenerate crossings.
   let yMin = Number.POSITIVE_INFINITY;
   let yMax = Number.NEGATIVE_INFINITY;
