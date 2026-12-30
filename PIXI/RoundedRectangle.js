@@ -373,7 +373,7 @@ function scaledArea({scalingFactor = 1} = {}) {
  * @returns {Point[]|null}
  */
 function viewablePoints(origin, { outermostOnly = true } = {}) {
-  return this.toPolygon.viewablePoints(origin, { outermostOnly });
+  return this.toPolygon().viewablePoints(origin, { outermostOnly });
 }
 
 /**
