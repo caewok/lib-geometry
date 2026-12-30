@@ -115,10 +115,10 @@ function _overlapsCircle(circle) {
 function _envelopsCircle(circle) {
   // Test distance between the two centers.
   // See https://www.geeksforgeeks.org/check-two-given-circles-touch-intersect/#
-  const dist2 = PIXI.Point.distanceSquaredBetween(this, circle);
   const r1 = this.radius;
   const r2 = circle.radius;
-  return (dist2 <= Math.pow(r1 - r2, 2));
+  return r1 > r2  // This circle must be larger
+    && PIXI.Point.distanceSquaredBetween(this, circle) <= Math.pow(r1 - r2, 2);
 }
 
 /**
