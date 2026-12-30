@@ -203,9 +203,9 @@ describe("PIXI.Polygon Extensions", () => {
   describe("viewablePoints()", () => {
     it("should return only external points from a specific origin", () => {
       const origin = { x: -50, y: 50 };
-      const viewable = square.viewablePoints(origin);
-      // From the left, we should see at least two points (0,0 and 0,100)
-      expect(viewable.length).to.be.at.least(2);
+      // From the left, we should see two points (0,0 and 0,100)
+      const viewable = square.viewablePoints({ x: -50, y: 50 });
+      expect(viewable.map(p => [p.x, p.y])).to.deep.equal([[0, 100], [0, 0]]);
     });
 
     it("should return all points if origin is inside", () => {
@@ -279,7 +279,56 @@ describe("PIXI.Polygon Extensions", () => {
       expect(bounds.y).to.equal(100);
     });
   });
+
+  describe("Overlap and intersection regression tests", () => {
+    // Kept away from the origin: released pool points reset to (0, 0), which would
+    // hide a corrupted vertex in a square that starts there.
+    const offsetSquare = () => new PIXI.Polygon([10, 10, 90, 10, 90, 90, 10, 90]);
+    const originSquare = () => new PIXI.Polygon([0, 0, 100, 0, 100, 100, 0, 100]);
+
+    it("should overlap a circle that lies entirely inside", () => {
+      const circle = new PIXI.Circle(50, 50, 10); // Touches no edge.
+      expect(originSquare().overlaps(circle)).to.be.true;
+    });
+
+    it("linesCross should test the true closing edge", () => {
+      const poly = offsetSquare(); // Closing edge: (10, 90) -> (10, 10).
+
+      // Crosses the closing edge and no other.
+      const crossing = [{ a: { x: 8, y: 50 }, b: { x: 20, y: 50 } }];
+      expect(poly.linesCross(crossing)).to.be.true;
+
+      // Stays outside, but would cross a corrupted edge running to (0, 0).
+      const outside = [{ a: { x: 2, y: 50 }, b: { x: 8, y: 50 } }];
+      expect(poly.linesCross(outside)).to.be.false;
+    });
+
+    it("segmentIntersections should work with tangents: false", () => {
+      const poly = originSquare();
+
+      // Passes through two sides.
+      const ixs = poly.segmentIntersections({ x: -10, y: 50 }, { x: 110, y: 50 }, { tangents: false });
+      expect(ixs.map(pt => pt.x).sort((a, b) => a - b)).to.deep.equal([0, 100]);
+      ixs.forEach(pt => expect(pt.y).to.equal(50));
+
+      // Only touches the corner at (0, 0).
+      const touch = poly.segmentIntersections({ x: -10, y: 10 }, { x: 10, y: -10 }, { tangents: false });
+      expect(touch).to.have.lengthOf(0);
+    });
+
+    it("should report the correct orientation after mirroring", () => {
+      for ( const method of ["scale", "centerScale"] ) {
+        const source = originSquare();
+        const orientation = source.isPositive; // Cache it before mirroring.
+
+        expect(source[method](-1, 1).isPositive).to.equal(!orientation, `${method} mirrored in x`);
+        expect(source[method](1, -1).isPositive).to.equal(!orientation, `${method} mirrored in y`);
+        expect(source[method](-1, -1).isPositive).to.equal(orientation, `${method} mirrored in both`);
+      }
+    });
+  });
+
 });
-}, { displayName: "PIXI Polygon Extension Tests" });
+}, { displayName: "libGeometry: PIXI Polygon Extensions" });
 
 }

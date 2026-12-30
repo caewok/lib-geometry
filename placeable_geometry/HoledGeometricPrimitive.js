@@ -57,6 +57,7 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
   }
 
   destroy(children = true) {
+    this.#caps?.destroy();
     this.#caps = null;
     this.holes.length = 0;
     super.destroy(children);
@@ -166,17 +167,9 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
     }
   }
 
-  #topZ;
+  get topZ() { return this.aabb.max.z; }
 
-  #bottomZ;
-
-  get topZ() { return (this.#topZ ??= this.aabb.max.z); }
-
-  get bottomZ() { return (this.#bottomZ ??= this.aabb.min.z); }
-
-  set topZ(value) { this.#topZ = value; }
-
-  set bottomZ(value) { this.#bottomZ = value; }
+  get bottomZ() { return this.aabb.min.z; }
 
   // ----- NOTE: Derived top/bottom caps ----- //
 
@@ -217,8 +210,12 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
    * @returns {Polygon3d[]}
    */
   _buildBottomFaces() {
-    if ( !this.holes.length && this.solid.bottomFaces.length === 1 ) return this.solid.bottomFaces;
-    const polys = [...this.solid.bottomFaces, ...this.holes.flatMap(h => h.bottomFaces)];
+    if ( !this.holes.length && this.solid.bottomFaces.length === 1 ) {
+      return this.solid.bottomFaces.map(face => face.clone());
+    }
+    // from3dPolygons keeps references, so clone first.
+    const polys = [...this.solid.bottomFaces, ...this.holes.flatMap(h => h.bottomFaces)]
+      .map(face => face.clone());
     return [Polygons3d.from3dPolygons(polys)];
   }
 
@@ -228,7 +225,7 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
    * @returns {(Polygon3d|Polygons3d)[]}
    */
   _subtractHolesFromTopFaces() {
-    if ( !this.holes.length ) return this.solid.topFaces;
+    if ( !this.holes.length ) return this.solid.topFaces.map(face => face.clone());
 
     // Get 2d versions of all top faces and holes, by simply dropping the "z" axis.
     const solids = this.solid.topFaces.map(face => face.toPolygon2d());
@@ -239,7 +236,7 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
     const filteredSolids = [];
     for ( let i = 0, n = solids.length; i < n; i += 1 ) {
       const solid = solids[i];
-      if ( !holes.some(h => solid.overlaps(h)) ) shapes.push(this.solid.topFaces[i]);
+      if ( !holes.some(h => solid.overlaps(h)) ) shapes.push(this.solid.topFaces[i].clone());
       else filteredSolids.push(solid);
     }
 
@@ -257,30 +254,15 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
       if ( !polys.length ) continue;
 
       // Construct 3d polygons.
+      const elevationZ = solid.points[0].z || 0; // TODO: Do we need to average out more than one point?
       const poly3d = polys.length === 1
-        ? Polygon3d.fromPIXIShape(polys[0])
-        : Polygons3d.fromPIXIShapes(polys, { holeIndices: polys.map(poly => !poly.isPositive) })
+        ? Polygon3d.fromPIXIShape(polys[0], { elevationZ })
+        : Polygons3d.fromPIXIShapes(polys, { holeIndices: polys.map(poly => !poly.isPositive), elevationZ })
       shapes.push(poly3d);
     }
 
     return shapes;
   }
-
-  _elevatePolygon(poly) {
-    const pts3d = poly.iteratePoints(pt => {
-      const pt3d = Point3d.tmp.set(pt.x, pt.y, this.elevationAtCanvasLocation(pt));
-      pt.release();
-      return pt3d;
-    });
-
-    const out = Polygon3d.from3dPoints(pts3d);
-    pts3d.forEach(pt => pt.release());
-    if ( poly.isPositive ^ out.isHole ) out.invertRole();
-    return out;
-  }
-
-
-
 
   // ----- NOTE: Drawables and faces ----- //
 
@@ -373,6 +355,10 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
     return C.firstBlockedT([start, ...ahead], { minT, maxT, direction: this.direction });
   }
 
+  intersectsRay(rayOrigin, rayDirection, opts) {
+    return this.rayIntersection(rayOrigin, rayDirection, opts) !== null;
+  }
+
   /**
    * Is a point inside the solid and outside every hole?
    * @param {Point3d} p
@@ -428,6 +414,11 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
       };
     }
     return ip;
+  }
+
+  elevationAtCanvasLocation(canvasLoc, opts) {
+    if ( !this.containsProjectedXY(canvasLoc) ) return null;
+    return this.solid.elevationAtCanvasLocation(canvasLoc, opts);
   }
 }
 

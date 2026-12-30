@@ -213,7 +213,9 @@ export class PlaceableGeometry {
    */
   isPresentAtLevel(levelId) {
     if ( !canvas.scene.levels.has(levelId) ) return !levelId;
-    return this.placeableDocument.levels.has(levelId);
+
+    // An empty set implies the placeable exists on every level.
+    return !this.placeableDocument.levels.size || this.placeableDocument.levels.has(levelId);
   }
 
   /**
@@ -249,7 +251,7 @@ export class PlaceableGeometry {
 
   /**
    * Determine where a ray hits this object in 3d.
-   * Stops at the first hit for a triangle facing the correct direction.
+   * Nearest hit among the shapes.
    * Ignores intersections behind the ray.
    * @param {Point3d} rayOrigin
    * @param {Point3d} rayDirection
@@ -258,12 +260,19 @@ export class PlaceableGeometry {
    * @param {number} [opts.maxT=1]        Ignore hits later in the segment than this (multiple of rayDirection)
    * @returns {number|null} The distance along the ray, as a multiple of rayDirection
    */
-  rayIntersection(rayOrigin, rayDirection, opts) {
+  rayIntersection(rayOrigin, rayDirection, opts = {}) {
+    const maxT = opts.maxT ?? 1;
+    let best = null;
     for ( const shape of this.shapes ) {
-      const t = shape.rayIntersection(rayOrigin, rayDirection, opts);
-      if ( t !== null ) return t;
+      const t = shape.rayIntersection(rayOrigin, rayDirection, { ...opts, maxT: best ?? maxT });
+      if ( t !== null && (best === null || t < best) ) best = t;
     }
-    return null;
+    return best;
+  }
+
+  /** Any hit among the shapes. */
+  intersectsRay(rayOrigin, rayDirection, opts) {
+    return this.shapes.some(shape => shape.intersectsRay(rayOrigin, rayDirection, opts));
   }
 
   // Use omitAxis = "x" or omitAxis = "y" to investigate the z shape.

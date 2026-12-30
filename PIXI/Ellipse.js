@@ -1,6 +1,5 @@
 /* globals
 PIXI,
-WeilerAthertonClipper,
 */
 "use strict";
 
@@ -317,6 +316,7 @@ function intersectPolygon(polygon, { density, clipType, weilerAtherton=true, ...
   if ( !this.majorRadius || !this.minorRadius ) return new PIXI.Polygon([]);
 
   // Default to the larger radius for density
+  const WeilerAthertonClipper = foundry.canvas.geometry.WeilerAthertonClipper;
   density ??= PIXI.Circle.approximateVertexDensity(this.majorRadius);
   clipType ??= WeilerAthertonClipper.CLIP_TYPES.INTERSECT;
 

@@ -10,12 +10,19 @@ import { VertexObject } from "../placeable_vertices/VertexObject.js";
 import { AABB3d } from "../3d/AABB3d.js";
 import { Point3d } from "../3d/Point3d.js";
 import { combineTypedArrays } from "../util.js";
-import { ModelMatrixAnchor } from "../ModelMatrix.js";
+import { buildModelMatrixClass } from "../ModelMatrix.js";
 import { MatrixFloat32 } from "../Matrix.js";
 import { CutawayPolygon } from "../CutawayPolygon.js";
 import { Plane } from "../3d/Plane.js";
 import { Segment } from "../Segment.js";
 import { Polygon3d } from "../3d/Polygon3d.js";
+
+
+const ModelMatrixAnchor = buildModelMatrixClass({
+  dims: 4,
+  matrixClass: MatrixFloat32,
+  anchor: true,
+});
 
 
 /** @type {Matrix<4,4>} */
@@ -217,12 +224,17 @@ export class GeometricPrimitive {
    * Destroy this geometric primitive, releasing associated memory in buffers.
    */
   destroy() {
-    this.#faces.forEach(face => face.release());
-    this.#faces.length = 0;
+    this._releaseFaces(this.#faces);
     this.modelMatrix.destroy();
     this.modelMatrix = null;
     this.id = null;
   }
+
+  /**
+   * Release the faces this primitive owns.
+   * @param {Polygon3d[]} faces
+   */
+  _releaseFaces(faces) { faces.forEach(face => face.release()); faces.length = 0; }
 
   // ----- NOTE: Update Flags ----- //
 
@@ -336,7 +348,7 @@ export class GeometricPrimitive {
     const version = this.worldVersion;
     if ( version !== this.#worldMatrixVersion ) {
       const local = this.modelMatrix.model;
-      this.#worldMatrix = this.parent ? this.parent.worldMatrix.multiply4x4(local) : local;
+      this.#worldMatrix = this.parent ? local.multiply4x4(this.parent.worldMatrix) : local;
       this.#worldMatrixVersion = version;
     }
     return this.#worldMatrix;
@@ -399,7 +411,7 @@ export class GeometricPrimitive {
     this._syncWorld();
     if ( this.isDirty(this.constructor.DIRTY.AABB) ) this.updateAABB();
 
-    if ( this.faces.length && CONFIG[GEOMETRY_LIB_ID].CONFIG.debug ) {
+    if ( CONFIG[GEOMETRY_LIB_ID].CONFIG.debug && this.faces.length ) {
       if ( Number.isNaN(this.prototypeAABB.min.x)
         || Number.isNaN(this.prototypeAABB.min.y)
         || Number.isNaN(this.prototypeAABB.min.z)
@@ -458,6 +470,15 @@ export class GeometricPrimitive {
   // ----- NOTE: Faces ----- //
 
   // Prototype faces should be set at initialization and not otherwise be dirty.
+
+  /*
+   * Face ownership:
+   * - Whoever creates a face releases it, unless it is passed to a primitive constructor.
+   * - A primitive owns the faces given to its constructor and the world faces it generates.
+   * - Instanced prototype faces belong to the class and are never released.
+   * - Containers and face getters lend faces. Don't modify, release, or hold onto them;
+   *   clone if they must outlive the next change to the shape.
+   */
 
   /** @type {Polygon3d[]} */
   prototypeFaces = [];
@@ -586,7 +607,7 @@ export class GeometricPrimitive {
    * @param {number} [opts.direction=this.CULL_FACES.BACK]    Orientation of a blocking face
    * @returns {number|null} The direction along the ray if it is blocked
    */
-  static firstBlockedT(crossings, { minT = 0, maxT = 1, direction = this.CULL_FACES.BACK }) {
+  static firstBlockedT(crossings, { minT = 0, maxT = 1, direction = this.CULL_FACES.BACK } = {}) {
     let depth = 0; // Crossings behind the origin still count, so a ray that starts inside material is handled.
     for ( const { t, ds } of crossings ) {
       const before = depth;
@@ -623,17 +644,25 @@ export class GeometricPrimitive {
   }
 
   /**
+   * Does the ray hit this shape at all? Use rayIntersection for the nearest hit.
+   * @returns {boolean}
+   */
+  intersectsRay(rayOrigin, rayDirection, opts) {
+    return this.rayIntersection(rayOrigin, rayDirection, opts) !== null;
+  }
+
+  /**
    * Elevation at a canvas location, based on the top of the region at that point.
    * @param {PIXI.Point} canvasLoc          X,Y location in grid coordinates
    * @param {object} [opts]                 Options passed to child classes
    * @returns {number|null} Z-value in pixel units or null if not within the shape.
    */
-  elevationAtCanvasLocation(canvasLoc, _opts) {
+  elevationAtCanvasLocation(canvasLoc, opts = {}) {
     // Default approach is to shoot a ray straight down.
     const topZ = 1e10;
     using rayOrigin = Point3d.tmp.set(canvasLoc.x, canvasLoc.y, topZ);
     using rayDirection = Point3d.tmp.set(0, 0, -1);
-    const t = this.rayIntersection(rayOrigin, rayDirection);
+    const t = this.rayIntersection(rayOrigin, rayDirection, { ...opts, maxT: Infinity });
     if ( t === null ) return null;
 
     // Moving straight down, so z is just the starting z minus t.
@@ -775,10 +804,11 @@ export class GeometricPrimitive {
    * Default approach uses the prototype faces.
    */
   _generateInstanceVertices(vo) {
-    const reversed = this.reversed;
-    const protoFaces = reversed
-      ? this.prototypeFaces.map(face => face.clone().invertRole()) : this.prototypeFaces;
-    return this.constructor.generateVerticesForFaces(protoFaces, vo);
+    if ( !this.reversed ) return this.constructor.generateVerticesForFaces(this.prototypeFaces, vo);
+    const faces = this.prototypeFaces.map(face => face.clone().invertRole());
+    const out = this.constructor.generateVerticesForFaces(faces, vo);
+    faces.forEach(face => face.release());
+    return out;
   }
 
   /** @type {VertexObject} */
@@ -968,13 +998,13 @@ export class GeometricPrimitive {
    * - @prop {Point3d} center
    * - @prop {object} top
    *    - @prop {Point3d[]} corners
-   *    - @prop {Point3d[]} sides
+   *    - @prop {Point3d[]} mids
    * - @prop {object} middle
    *    - @prop {Point3d[]} corners
-   *    - @prop {Point3d[]} sides
+   *    - @prop {Point3d[]} mids
    * - @prop {object} bottom
    *    - @prop {Point3d[]} corners
-   *    - @prop {Point3d[]} sides
+   *    - @prop {Point3d[]} mids
    */
   /** @typedef {InternalPoints} */
   #internalPoints = {};
@@ -1011,7 +1041,7 @@ export class GeometricPrimitive {
         Point3d.tmp.set(max.x, max.y, max.z),
         Point3d.tmp.set(max.x, min.y, max.z),
       ],
-      sides: [
+      mids: [
         Point3d.tmp.set(center.x, min.y, max.z),
         Point3d.tmp.set(center.x, max.y, max.z),
         Point3d.tmp.set(min.x, center.y, max.z),
@@ -1026,7 +1056,7 @@ export class GeometricPrimitive {
         Point3d.tmp.set(max.x, max.y, center.z),
         Point3d.tmp.set(max.x, min.y, center.z),
       ],
-      sides: [
+      mids: [
         Point3d.tmp.set(center.x, min.y, center.z),
         Point3d.tmp.set(center.x, max.y, center.z),
         Point3d.tmp.set(min.x, center.y, center.z),
@@ -1041,7 +1071,7 @@ export class GeometricPrimitive {
         Point3d.tmp.set(max.x, max.y, min.z),
         Point3d.tmp.set(max.x, min.y, min.z),
       ],
-      sides: [
+      mids: [
         Point3d.tmp.set(center.x, min.y, min.z),
         Point3d.tmp.set(center.x, max.y, min.z),
         Point3d.tmp.set(min.x, center.y, min.z),
@@ -1070,38 +1100,33 @@ export class GeometricPrimitive {
   /**
    * For given polygon top and bottom, return the internal points.
    */
-  static calculatePolygonCylinderInternalPoints(topFace, bottomFace) {
+  static calculatePolygonCylinderInternalPoints(topFace, bottomFace, ip = {}) {
     const topCenter = topFace.centroid;
     const bottomCenter = bottomFace.centroid;
     const n = topFace.points.length;
 
     // Calculate the middle points
-    const center = Point3d.midPoint(topCenter, bottomCenter);
-    const top = {
-      corners: topFace.points.map(pt => pt.clone()),
-      mids: this.calculateMidPoints(topFace.points),
-    };
-    const bottom = {
-      corners: bottomFace.points.map(pt => pt.clone()),
-      mids: this.calculateMidPoints(bottomFace.points),
-    };
+    ip.center = Point3d.midPoint(topCenter, bottomCenter);
+    ip.top ??= { corners: {}, mids: {} };
+    ip.bottom ??= { corners: {}, mids: {} };
+    ip.middle ??= { corners: {}, mids: {} };
+
+    ip.top.corners = topFace.points.map(pt => pt.clone());
+    ip.top.mids = this.calculateMidPoints(topFace.points);
+
+    ip.bottom.corners = bottomFace.points.map(pt => pt.clone());
+    ip.bottom.mids = this.calculateMidPoints(bottomFace.points);
 
     // Build the mid points from the top and bottom.
-    const middle = {
-      corners: new Array(n),
-      mids: new Array(n),
-    };
+    ip.middle.corners = new Array(n);
+    ip.middle.mids = new Array(n);
+
     for ( let i = 0; i < n; i += 1 ) {
-      middle.corners[i] = Point3d.midPoint(top.corners[i], bottom.corners[i]);
-      middle.mids[i] = Point3d.midPoint(top.mids[i], bottom.mids[i]);
+      ip.middle.corners[i] = Point3d.midPoint(ip.top.corners[i], ip.bottom.corners[i]);
+      ip.middle.mids[i] = Point3d.midPoint(ip.top.mids[i], ip.bottom.mids[i]);
     }
 
-    return {
-      center,
-      top,
-      middle,
-      bottom,
-    };
+    return ip;
   }
 
   /**
@@ -1119,6 +1144,7 @@ export class GeometricPrimitive {
         center.subtract(pt, delta);
         delta.x = Math.sign(delta.x); // 1 pixel
         delta.y = Math.sign(delta.y); // 1 pixel
+        delta.z = Math.sign(delta.z); // 1 pixel
         pt.add(delta, pt);
       });
     } else if ( insetPercentage ) {
@@ -1132,6 +1158,19 @@ export class GeometricPrimitive {
   }
 
   // ----- NOTE: Vertical Cutaway -----
+
+  /**
+   * Orient cutaway polygons to match this shape's role.
+   * Cutaway convention (see CutawayPolygon#isHole): holes are isPositive, solids are not.
+   * @param {CutawayPolygon[]} cutaways     Modified in place
+   * @returns {CutawayPolygon[]} The same array, for convenience
+   */
+  _orientCutaways(cutaways) {
+    for ( const cutaway of cutaways ) {
+      if ( cutaway.isPositive ^ this.isHole ) cutaway.reverseOrientation();
+    }
+    return cutaways;
+  }
 
   /**
    * Slice this 3d shape with a vertical plane, returning 2d cross-section(s) as CutawayPolygons.
@@ -1176,12 +1215,21 @@ export class GeometricPrimitive {
     const out = polyPointsArr.map(polyPoints => CutawayPolygon.fromCutawayPoints(polyPoints, start, end));
     dirSegments2d.forEach(s => s.release());
 
-    // Reverse orientation if the shape is a hole. Cutaway holes are isPositive === true.
-    const isHole = this.isHole;
-    out.forEach(poly => {
-      if ( poly.isPositive ^ isHole ) poly.reverseOrientation();
-    });
-    return out;
+    return this.#orientNestedCutaways(out);
+  }
+
+  /**
+   * Orient loops that may be nested, preserving their relative windings.
+   * The largest loop is necessarily an outer boundary, so it decides whether to flip.
+   * @param {CutawayPolygon[]} cutaways     Modified in place
+   * @returns {CutawayPolygon[]}
+   */
+  #orientNestedCutaways(cutaways) {
+    if ( !cutaways.length ) return cutaways;
+    const largest = cutaways.reduce((a, b) =>
+      Math.abs(b.signedArea()) > Math.abs(a.signedArea()) ? b : a);
+    if ( largest.isPositive ^ this.isHole ) cutaways.forEach(c => c.reverseOrientation());
+    return cutaways;
   }
 
   /**

@@ -1,7 +1,6 @@
 /* globals
 CONFIG,
 foundry,
-PIXI,
 */
 /* eslint no-unused-vars: ["error", { "argsIgnorePattern": "^_" }] */
 "use strict";
@@ -16,12 +15,9 @@ import { PlanarPolygonPrimitive } from "./ModelGeometricPrimitive.js";
 import { GEOMETRY_LIB_ID } from "../const.js";
 import { Point3d } from "../3d/Point3d.js";
 import { Segment } from "../Segment.js";
-import { Polygon3d, Polygons3d, Triangle3d } from "../3d/Polygon3d.js";
+import { Polygon3d, Polygons3d } from "../3d/Polygon3d.js";
 import { AABB3d } from "../3d/AABB3d.js";
 import { mix } from "../mixwith.js";
-
-// Tile alpha bounds
-import { Polygon3dVertices } from "../placeable_vertices/BasicVertices.js";
 
 import { GeometrySubclassMixin } from "./TokenGeometry.js";
 
@@ -63,6 +59,7 @@ const TRACKER_TYPES = {
 */
 
 /**
+ * NOTE: TileDocumentCalculationsMixin
  * Mostly static methods used to calculate values from the placeable document.
  */
 const TileDocumentCalculationsMixin = superclass => class extends superclass {
@@ -117,10 +114,17 @@ const TileDocumentCalculationsMixin = superclass => class extends superclass {
     const anchorX = texture?.anchorX ?? 0.5;
     const anchorY = texture?.anchorY ?? 0.5;
 
-    // Shift TL by the difference between the center (0.5) and the anchor position.
+    // Offset from the anchor to the center, in the unrotated tile.
+    const dx = width * (0.5 - anchorX);
+    const dy = height * (0.5 - anchorY);
+
+    // Apply the rotation.
+    const radians = Math.toRadians(tileD.rotation || 0);
+    const cos = Math.cos(radians);
+    const sin = Math.sin(radians);
     return Point3d.tmp.set(
-      x + (width * (0.5 - anchorX)),
-      y + (height * (0.5 - anchorY)),
+      x + (dx * cos) - (dy * sin),
+      y + (dx * sin) + (dy * cos),
       elevationZ,
     );
   }
@@ -151,6 +155,7 @@ const TileDocumentCalculationsMixin = superclass => class extends superclass {
   }
 }
 
+// NOTE: TileSubGeometry
 export class TileSubGeometry extends mix(PlaceableGeometry).with(TileDocumentCalculationsMixin) {
 
   static UPDATE_KEY_MAP = new Map([
@@ -172,17 +177,28 @@ export class TileSubGeometry extends mix(PlaceableGeometry).with(TileDocumentCal
 
   get shape() { return this.shapes[0]; } // Tiles currently always only using a single shape.
 
+  /**
+   * Replace the current shape. Tiles are flat surfaces that block from both sides.
+   * @param {GeometricPrimitive} shape
+   */
+  _setShape(shape) {
+    this.shapes.forEach(s => s.destroy());
+    this.shapes.length = 0;
+    shape.direction = shape.constructor.CULL_FACES.DOUBLE;
+    this.shapes.push(shape);
+  }
+
+  _cacheReady;
+
   initialize() {
-    this.constructor.cacheManager.cacheDocument(this.placeableDocument); // Async.
+    this._cacheReady = this.constructor.cacheManager.cacheDocument(this.placeableDocument); // Async.
     super.initialize();
   }
 
   createShapes() {
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 1;
-    this.shapes[0] = new TexturedQuadPrimitive(this.placeableId);
-    this.shapes[0].direction = TexturedQuadPrimitive.CULL_FACES.DOUBLE; // Tiles block on both sides.
-    this.shapes[0].textureURL = this.constructor.textureSource(this.placeableDocument);
+    const shape = new TexturedQuadPrimitive(this.placeableId);
+    shape.textureURL = this.constructor.textureSource(this.placeableDocument);
+    this._setShape(shape);
   }
 
   // ----- NOTE: Update ----- //
@@ -192,11 +208,10 @@ export class TileSubGeometry extends mix(PlaceableGeometry).with(TileDocumentCal
 
     // No changes required if level is updated.
 
-    if ( this.activeUpdates.has("position") ) this._updateShapePosition();
-
-    if ( this.activeUpdates.has("rotation") ) this._updateShapeRotation();
-
-    if ( this.activeUpdates.has("scale") ) this._updateShapeScale();
+    const flags = this.activeUpdates;
+    if ( flags.has("position")
+      || flags.has("rotation")
+      || flags.has("scale") ) this._updateTransforms();
     super._update(opts);
   }
 
@@ -244,12 +259,16 @@ export class TileSubGeometry extends mix(PlaceableGeometry).with(TileDocumentCal
     if ( !(alphaThreshold && pixelCache) ) return t;
 
     // Threshold test at the intersection point.
-    const pxThreshold = 255 * this.alphaThreshold;
+    const pxThreshold = 255 * (alphaThreshold ?? this.alphaThreshold);
     using projPt = Point3d.tmp;
     rayOrigin.add(rayDirection.multiplyScalar(t, projPt), projPt);
     const px = pixelCache.pixelAtCanvas(projPt.x, projPt.y);
     if ( px > pxThreshold ) return t;
     return null;
+  }
+
+  intersectsRay(rayOrigin, rayDirection, opts) {
+    return this.rayIntersection(rayOrigin, rayDirection, opts) !== null;
   }
 }
 
@@ -289,44 +308,53 @@ export class TileBoundingRectGeometry extends TileSubGeometry {
   }
 
   createShapes() {
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 0;
-    const shape = new QuadPrimitive(this.placeableId);
-    this.shapes.push(shape);
+    this._setShape(new QuadPrimitive(this.placeableId));
+  }
+
+  initialize() {
+    super.initialize();
+    this._syncWhenCached();
+  }
+
+  async _syncWhenCached() {
+    await this._cacheReady;
+    if ( this.shape?.modelMatrix ) this.syncTransforms(); // Skip if destroyed while loading.
+  }
+
+  _updateTransforms() {
+    const cache = this.pixelCache;
+    const threshold = this.alphaThreshold;
+
+    // No cache yet, or nothing opaque: use the full tile.
+    if ( !cache?.getThresholdLocalBoundingBox(threshold).width ) return super._updateTransforms();
+
+    const box = cache.getThresholdCanvasBoundingBox(threshold);
+    let x, y, width, height;
+    let rotation = 0;
+    if ( box.is("PIXI.Rectangle") ) {
+      ({ width, height } = box);
+      x = box.x + (width / 2);
+      y = box.y + (height / 2);
+    } else {
+      const [ax, ay, bx, by, cx, cy] = box.points; // TL, TR, BR
+      x = (ax + cx) / 2;
+      y = (ay + cy) / 2;
+      width = Math.hypot(bx - ax, by - ay);
+      height = Math.hypot(cx - bx, cy - by);
+      rotation = Math.atan2(by - ay, bx - ax);
+    }
+    this.shape.setPosition({ x, y, z: this.elevationZ });
+    this.shape.setRotation(Point3d.tmp.set(0, 0, rotation));
+    this.shape.setScale(Point3d.tmp.set(width, height, 1));
   }
 
   _update(opts) {
-    if ( this.activeUpdates.has("texture") ) this.createShapes();
-
-    const rectOrPoly = this._boundingRect;
-
-    if ( this.activeUpdates.has("position") ) {
-      const ctr = rectOrPoly.center;
-      this.shape.setPosition({ x: ctr.x, y: ctr.y, z: this.elevationZ });
+    const flags = this.activeUpdates;
+    if ( ["position", "rotation", "scale", "texture"].some(f => flags.has(f)) ) this._updateTransforms();
+    if ( flags.has("texture") ) {
+      this._cacheReady = this.constructor.cacheManager.cacheDocument(this.placeableDocument);
+      this._syncWhenCached();
     }
-
-    if ( this.activeUpdates.has("rotation") || this.activeUpdates.has("scale") ) {
-      using dims = Point3d.tmp;
-      using angles = Point3d.tmp;
-
-      if ( rectOrPoly.is("PIXI.Rectangle") ) {
-        angles.set(0, 0, 0);
-        dims.set(rectOrPoly.width, rectOrPoly.height, 1)
-      } else {
-        // Determine the rotation angle of the box.
-        const iter = rectOrPoly.iteratePoints();
-        const a = iter.next().value;
-        const b = iter.next().value;
-        const c = iter.next().value;
-        using s0 = new Segment(a, b);
-        using s1 = new Segment(b, c);
-        angles.set(0, 0, s0.angleXY );
-        dims.set(s0.length, s1.length, 1 );
-      }
-      this.shape.setRotation(angles);
-      this.shape.setScale(dims);
-    }
-
     PlaceableGeometry.prototype._update.call(this, opts); // Skip super._update.
   }
 }
@@ -361,9 +389,6 @@ export class TileBoundingPolygonGeometry extends TileSubGeometry {
     const cache = this.pixelCache;
     if ( !cache ) return super.createShapes();
 
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 0;
-
     const poly = this._boundingPolygon;
     const elevationZ = this.elevationZ;
     const poly3d = Polygon3d.fromPolygon(poly, { elevationZ });
@@ -373,7 +398,8 @@ export class TileBoundingPolygonGeometry extends TileSubGeometry {
       angles: this.constructor.tileRotation(this.placeableDocument),
     };
     const shape = PlanarPolygonPrimitive.fromPolygon3d(this.placeableId, poly3d, opts)
-    this.shapes.push(shape);
+    poly3d.release();
+    this._setShape(shape);
   }
 
   _update() {
@@ -418,14 +444,15 @@ export class TilePolygonsGeometry extends TileFullGeometry {
     if ( !polys ) return super.createShapes();
 
     const elevationZ = this.elevationZ;
-    const polys3d = Polygons3d.fromPolygons(polys, elevationZ);
+    const polys3d = Polygons3d.fromPolygons(polys, { elevationZ });
     const opts = {
       center: this.constructor.tileCenter(this.placeableDocument),
       dims: this.constructor.tileDimensions(this.placeableDocument),
       angles: this.constructor.tileRotation(this.placeableDocument),
     };
     const shape = PlanarPolygonPrimitive.fromPolygon3d(`${this.placeableId}_alphaThresholdPolygons`, polys3d, opts);
-    this.shapes.push(shape);
+    polys3d.release();
+    this._setShape(shape);
   }
 
   _update() {
@@ -463,32 +490,52 @@ export class TileTrianglesGeometry extends TileSubGeometry {
   }
 
   createShapes() {
-    const cache = this.pixelCache;
-    if ( !cache ) return super.createShapes();
-
+    if ( !this.pixelCache ) return super.createShapes();
     const polys = this._polygons;
-    if ( !polys ) return super.createShapes();
+    if ( !polys?.length ) return super.createShapes();
 
-    this.shapes.forEach(shape => shape.destroy());
-    this.shapes.length = 0;
+    const tris = this.constructor._triangulate(polys, this.elevationZ);
+    if ( !tris.polygons.length ) return super.createShapes();
 
-    // Convert the polygons to top and bottom faces.
-    // Then make these into triangles.
-    // Trickier than leaving as polygons but can dramatically cut down the number of polys
-    // for more complex shapes.
-    const elevationZ = this.elevationZ;
-    const { top } = Polygon3dVertices.polygonTopBottomFaces(polys, { topZ: elevationZ, bottomZ: elevationZ });
+    const tileD = this.placeableDocument;
+    const shape = PlanarPolygonPrimitive.fromPolygon3d(this.placeableId, tris, {
+      center: this.constructor.tileCenter(tileD),
+      dims: this.constructor.tileDimensions(tileD),
+      angles: this.constructor.tileRotation(tileD),
+    });
+    tris.release(); // The prototype faces are transformed copies.
 
-    // Trim the UVs and Normals.
-    const topTrimmed = Polygon3dVertices.cutVertexData(top, { startingOffset: 3, deletionLength: 5, stride: 8 });
+    this._setShape(shape);
+    this._updateTransforms(); // A texture-only update won't otherwise position the new shape.
+  }
 
-    // Drop any triangles that are nearly collinear or have very small areas.
-    // Note: This works b/c the triangles all have z values of 0, which can be safely ignored.
-    const triTop = Triangle3d
-      .fromVertices(topTrimmed)
-      .filter(tri => !foundry.utils.orient2dFast(tri.a, tri.b, tri.c).almostEqual(0, 1e-06));
-    const shape = PlanarPolygonPrimitive.fromPolygon3d(`${this.placeableId}`, triTop);
-    this.shapes.push(shape);
+  /**
+   * Triangulate alpha-band polygons, keeping each solid with its own holes.
+   * @param {PIXI.Polygon[]} polys
+   * @param {number} elevationZ
+   * @returns {Polygons3d} One Triangle3d per entry
+   */
+  static _triangulate(polys, elevationZ) {
+    const holeIndices = new Set();
+    polys.forEach((poly, i) => { if ( !poly.isPositive ) holeIndices.add(i); });
+
+    const out = new Polygons3d();
+    for ( const island of Polygons3d.buildIslands(polys, holeIndices) ) {
+      const rings = [island.solidIndex, ...island.holeIndices]
+        .map(i => Polygon3d.fromPolygon(polys[i], { elevationZ }));
+      const source = Polygons3d.from3dPolygons(rings);
+
+      // Skip a solid that collapsed to a line or point when cleaned.
+      if ( rings[0].points.length > 2 ) {
+        for ( const tri of source.triangulate().polygons ) {
+          const area2 = foundry.utils.orient2dFast(tri.a, tri.b, tri.c);
+          if ( area2.almostEqual(0, 1e-06) ) tri.release();
+          else out.polygons.push(tri);
+        }
+      }
+      source.release();
+    }
+    return out;
   }
 
   _update() {
@@ -512,7 +559,7 @@ export class TileGeometry extends mix(Object).with(GeometrySubclassMixin, TileDo
     AABB3d.fromTileDocument(this.placeableDocument, this.aabb);
   }
 
-  #calculatedSubtype = "full";
+  #calculatedSubtype = "";
 
   get ignore() { return this.full; }
 

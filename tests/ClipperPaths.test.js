@@ -155,7 +155,7 @@ export function registerTests(quench) {
       });
     });
   }, {
-    displayName: "ClipperPaths Unit Tests"
+    displayName: "libGeometry: ClipperPaths"
   });
 
 }
