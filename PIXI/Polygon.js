@@ -184,22 +184,22 @@ function isClockwise() { return this.isPositive; }
  * @returns {boolean} True is segment is enclosed by the polygon
  */
 function isSegmentEnclosed(segment, { epsilon = 1e-08 } = {}) {
-  const { A, B } = segment;
-  const aInside = this.contains(A.x, A.y);
-  const bInside = this.contains(B.x, B.y);
+  const { a, b } = segment;
+  const aInside = this.contains(a.x, a.y);
+  const bInside = this.contains(b.x, b.y);
 
   // If either point outside, then not enclosed
   if ( !aInside || !bInside ) return false;
 
   // Could still (a) have an endpoint on an edge or (b) be an edge or (c) cross the polygon edge 2+ times.
   for ( const { a: edgeA, b: edgeB } of this.iterateEdges() ) {
-    if ( edgeA.x.almostEqual(A.x, epsilon) && edgeA.y.almostEqual(A.y, epsilon) ) return false;
-    if ( edgeA.x.almostEqual(B.x, epsilon) && edgeA.y.almostEqual(B.y, epsilon) ) return false;
+    if ( edgeA.x.almostEqual(a.x, epsilon) && edgeA.y.almostEqual(a.y, epsilon) ) return false;
+    if ( edgeA.x.almostEqual(b.x, epsilon) && edgeA.y.almostEqual(b.y, epsilon) ) return false;
 
-    if ( edgeB.x.almostEqual(A.x, epsilon) && edgeB.y.almostEqual(A.y, epsilon) ) return false;
-    if ( edgeB.x.almostEqual(B.x, epsilon) && edgeB.y.almostEqual(B.y, epsilon) ) return false;
+    if ( edgeB.x.almostEqual(a.x, epsilon) && edgeB.y.almostEqual(a.y, epsilon) ) return false;
+    if ( edgeB.x.almostEqual(b.x, epsilon) && edgeB.y.almostEqual(b.y, epsilon) ) return false;
 
-    if ( foundry.utils.lineSegmentIntersects(edgeA, edgeB, A, B) ) return false;
+    if ( foundry.utils.lineSegmentIntersects(edgeA, edgeB, a, b) ) return false;
   }
 
   return true;
