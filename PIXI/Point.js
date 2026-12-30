@@ -240,10 +240,6 @@ function copyPartial(p) {
  */
 function midPoint(a, b, outPoint) {
   outPoint ??= this.tmp;
-  a.x ||= 0;
-  a.y ||= 0;
-  b.x ||= 0;
-  b.y ||= 0;
   return outPoint.set( a.x + ((b.x - a.x) / 2), a.y + ((b.y - a.y) / 2));
 }
 
