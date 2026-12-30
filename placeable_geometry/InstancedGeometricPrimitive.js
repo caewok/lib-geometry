@@ -10,7 +10,7 @@ import { GeometricPrimitive } from "./GeometricPrimitive.js";
 import { MatrixFloat32 } from "../Matrix.js";
 import { isAxisAlignedRectangle } from "../util.js";
 import { Point3d } from "../3d/Point3d.js";
-import { getHexagonalShape } from "../placeable_vertices/BasicVertices.js";
+import { getHexagonalShape, SphereVertices } from "../placeable_vertices/BasicVertices.js";
 import { Polygon3d, Quad3d, Ellipse3d, Circle3d } from "../3d/Polygon3d.js";
 import { Sphere } from "../3d/Sphere.js";
 import { HorizontalQuadVertices } from "../placeable_vertices/BasicVertices.js";
@@ -359,7 +359,7 @@ class ExtrudedInstancePrimitive extends InstancedGeometricPrimitive {
    * @param {object} [opts]                 Options passed to child classes
    * @returns {number|null} Z-value in pixel units or null if not within the shape.
    */
-  elevationAtCanvasLocation(canvasLoc, opts) {
+  elevationAtCanvasLocation(canvasLoc) {
     // Shoot ray straight down; test only top faces.
     using rayOrigin = Point3d.tmp.set(canvasLoc.x, canvasLoc.y, 1e10);
     using rayDirection = Point3d.tmp.set(0, 0, -1);
