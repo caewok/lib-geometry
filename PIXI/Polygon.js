@@ -990,6 +990,9 @@ function viewablePoints(origin, { returnKeys = false, outermostOnly = false } = 
     }
   }
 
+  if ( !(cwPt || ccwPt ) return [];
+  if ( !cwPt ) return [ccwPt];
+  if ( !ccwPt ) return [cwPt];
   if ( cwPt.equals(ccwPt) ) return returnKeys ? [cwIdx] : [cwPt];
 
   if ( outermostOnly ) {
