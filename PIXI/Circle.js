@@ -226,6 +226,7 @@ function almostEqual(other, epsilon = 1e-08) {
  * @param {number} [epsilon=0]  A small tolerance for floating point precision
  */
 function quadraticIntersection(p0, p1, center, radius, epsilon=0) {
+  if ( p0.almostEqual(p1) ) return []; // Near-zero-length segment.
   const dx = p1.x - p0.x;
   const dy = p1.y - p0.y;
 
