@@ -104,7 +104,7 @@ function pointIsOn(point, epsilon = 1e-08) {
   if ( width <= 0 || height <= 0 ) return false;
 
   // Move point to Ellipse-space
-  const pt = PIXI.Point.fromObject(point);
+  using pt = PIXI.Point.fromObject(point);
   this._fromCartesianCoords(pt, pt);
 
   // Reject if x is outside the bounds
