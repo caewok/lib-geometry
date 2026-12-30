@@ -112,19 +112,19 @@ function pointIsOn(p) {
         return cir.pointIsOn(p);
       }
 
-      // BL
+      // BR
       if ( p.x >= this.x + this.width - r && p.y >= this.y + this.height - r ) {
         // Must be in the BL circle quadrant. x > center.x, y > center.x
-        const cir = tmpCircle(this, SIDES.BL);
+        const cir = tmpCircle(this, SIDES.BR);
         const cirCenter = cir.center;
         if ( p.x < cirCenter.x || p.y < cirCenter.y ) return false;
         return cir.pointIsOn(p);
       }
 
-      // BR
+      // BL
       if ( p.x <= this.x + r && p.y >= this.y + this.height - r ) {
         // Must be in the BR circle quadrant. x < center.x, y > center.x
-        const cir = tmpCircle(this, SIDES.BR);
+        const cir = tmpCircle(this, SIDES.BL);
         const cirCenter = cir.center;
         if ( p.x > cirCenter.x || p.y < cirCenter.y ) return false;
         return cir.pointIsOn(p);
