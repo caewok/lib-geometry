@@ -660,6 +660,7 @@ PATCHES.PIXI.METHODS = {
   sign,
   floor,
   ceil,
+  sqrt,
   makeFinite,
   dot,
   dot2,
