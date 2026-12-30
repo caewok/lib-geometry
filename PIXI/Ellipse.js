@@ -199,8 +199,8 @@ function lineSegmentIntersects(a, b) {
  * @returns {boolean}
  */
 function overlaps(other) {
-  if ( other instanceof ("PIXI.Ellipse") ) return this._overlapsEllipse(other);
-  if ( other instanceof ("PIXI.Circle") ) return this._overlapsCircle(other);
+  if ( other instanceof PIXI.Ellipse ) return this._overlapsEllipse(other);
+  if ( other instanceof PIXI.Circle ) return this._overlapsCircle(other);
 
   // Conversion to circle space may rotate the rectangle, so use polygon.
   if ( other.is("PIXI.Rectangle") ) return this._overlapsPolygon(other.toPolygon());
