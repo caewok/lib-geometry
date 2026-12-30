@@ -131,7 +131,7 @@ function key() {
 function staticKey(pt) {
   const x = Math.round(pt.x);
   const y = Math.round(pt.y);
-  return (x << 16) ^ y;
+  return (MAX_TEXTURE_SIZE * x) + y;
 }
 
 /**
@@ -142,8 +142,7 @@ function staticKey(pt) {
  */
 function invertKey(key, outPoint) {
   outPoint ??= this.tmp;
-  outPoint.x = key >> 16;
-  // const x = Math.floor(key * MAX_TEXTURE_SIZE_INV);
+  outPoint.x = Math.floor(key * MAX_TEXTURE_SIZE_INV);
   outPoint.y = key - (MAX_TEXTURE_SIZE * outPoint.x);
   return outPoint;
 }
