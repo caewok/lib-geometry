@@ -278,15 +278,8 @@ function intersectPolygon(polygon, opts) {
  * @returns {number}
  */
 function area() {
-  let area = this.width * this.height;
-
-  // Subtract each circle's bounds but add back in the circle area.
-  for ( const side of Object.values(SIDES) ) {
-    const cirTL = tmpCircle(this, side);
-    area -= cirTL.getBounds().area;
-    area += cirTL.area;
-  }
-  return area;
+  const r = Math.min(this.radius, this.width * 0.5, this.height * 0.5);
+  return (this.width * this.height) - ((4 - Math.PI) * (r ** 2));
 }
 
 /**
