@@ -76,7 +76,7 @@ export class Frustum {
    */
   _verifyOrientation() {
     // Ensure the face normals all point away.
-    const centroid = this.centroid;
+    using centroid = this.centroid;
     for ( const face of this.iterateFaces(true) ) {
       if ( face.orient3d(centroid) > 0 ) {
         if ( face.is("Quad3d") ) {
@@ -416,11 +416,12 @@ export class Frustum {
     // Instead of calling containsPoint, test along the way to avoid iterating twice.
     let aInside = true;
     let bInside = true;
+    using tmpPt = Point3d.tmp;
     for ( const face of this.iterateFaces() ) {
       if ( face.plane.lineSegmentIntersects(a, b)
-        && face.intersectionT(a, b.subtract(a, Point3d.tmp)) !== null ) return true;
-      aInside ||= !face.isFacing(a);
-      bInside ||= !face.isFacing(b);
+        && face.intersectionT(a, b.subtract(a, tmpPt)) !== null ) return true;
+      aInside &&= !face.isFacing(a);
+      bInside &&= !face.isFacing(b);
     }
     return aInside || bInside;
   }
@@ -524,7 +525,7 @@ export class Frustum {
    * @returns {boolean}
    */
   outsideElevation(topZ = 0, bottomZ = topZ) {
-    return topZ < this.aabb.min.z && bottomZ > this.aabb.max.z;
+    return topZ < this.aabb.min.z || bottomZ > this.aabb.max.z;
   }
 
   draw2d(opts) {
