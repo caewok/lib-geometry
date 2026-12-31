@@ -342,7 +342,7 @@ export class Point3d extends mix(PIXI.Point).with(PoolableMixin) {
    * @param {number} [places=8]   Number of decimals
    */
   stringKey(places=8) {
-    return `${this.x.toFixed(places)},${this.y.toFixed(places)}`;
+    return `${this.x.toFixed(places)},${this.y.toFixed(places)},${this.z.toFixed(places)}`;
   }
 
   /**
