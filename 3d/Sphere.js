@@ -162,7 +162,7 @@ export class Sphere {
   }
 
   overlapsCircle3d(circle3d) {
-    if ( this.containsPoint(circle3d.center) ) return true;
+    if ( this.contains(circle3d.center.almostEqual(0)) ) return true;
 
     const sphereCircle = this.#planarCircle(circle3d.plane);
     if ( !sphereCircle ) return false;
@@ -185,7 +185,7 @@ export class Sphere {
 
 		// Test endpoints as needed.
 		if ( closest2d.x.almostEqual(a.x) && closest2d.y.almostEqual(a.y) ) return a.clone();
-		if ( closest2d.x.almostEqual(b.x) && closest2d.y.almostEqual(a.y) ) return b.clone();
+		if ( closest2d.x.almostEqual(b.x) && closest2d.y.almostEqual(b.y) ) return b.clone();
 		if ( closest2d.x.almostEqual(center.x) && closest2d.y.almostEqual(center.y) ) return center.clone();
 
 		// Closest point is somewhere on the a|b line.
@@ -283,7 +283,7 @@ export class Sphere {
     for ( const pt of poly3d.iteratePoints() ) {
       const inside = this.contains(pt);
       allInside &&= inside;
-      allOutside &&= inside;
+      allOutside &&= !inside;
       if ( !(allInside || allOutside) ) break;
     }
     if ( allInside ) return poly3d;
@@ -294,7 +294,7 @@ export class Sphere {
     // Project the sphere to the plane.
     const sphereCircle = this.#planarCircle(poly3d.plane);
     if ( !sphereCircle ) return null;
-    if ( sphereCircle.radius.almostEquals(0) ) {
+    if ( sphereCircle.radius.almostEqual(0) ) {
       const circle3d = Circle3d.fromPlanarCircle(sphereCircle, poly3d.plane);
       return circle3d.center;
     }
@@ -332,26 +332,21 @@ export class Sphere {
 
     // Sphere must be within radius to touch the plane.
     const dist = plane.distanceToPoint(center3d);
-    if ( dist.almostEqual(this.radius) ) return plane.projectPointOntoPlane(center3d);
-    /* Tangent point alt calc:
-      center ± r * N.normalize()
-    */
-    if ( dist > this.radius ) return null;
+    const absDist = Math.abs(dist);
+    if ( absDist.almostEqual(this.radius) ) return plane.projectPointOnPlane(center3d);
+    if ( absDist > this.radius ) return null;
 
     // Check if plane contains the full diameter circle of the sphere.
-    if ( plane.isPointOnPlane(this.center) ) return this.toCircle2d();
+    if ( plane.isPointOnPlane(center3d) ) return this.toCircle2d();
 
-    // Determine the circle
-    // p is distance from center to plane
-    // radius = sqrt(r^2 - p^2)
-    // center is sphere's center plus the projection of ρ along the plane's normal vector
-    // center + p * N.normalize()
-    const radius2d = Math.sqrt(this.radiusSquared - (dist ** 2));
-    const center2d = Point3d.tmp;
-    center3d.add(plane.normal.multiplyScalar(dist, center2d), center2d);
+    // Determine the circle on the plane:
+    // radius = sqrt(r^2 - d^2), centerOnPlane = center3d - d * N
+    const radius2d = Math.sqrt(Math.max(0, this.radiusSquared - (dist ** 2)));
+    using centerOnPlane = Point3d.tmp;
+    center3d.subtract(plane.normal.multiplyScalar(dist, centerOnPlane), centerOnPlane);
+    using center2d = plane.to2d(centerOnPlane);
     return new PIXI.Circle(center2d.x, center2d.y, radius2d);
   }
-
 
 
   /**
@@ -468,7 +463,7 @@ export class Sphere {
       1.0 / Math.sqrt(Math.abs(lambda2)),
     );
 
-    out ??= radius.x.almostEqual(radius.y) ? new Ellipse3d() : new Circle3d();
+    out ??= radius.x.almostEqual(radius.y) ? new Circle3d() : new Ellipse3d();
     out.center = center;
     out.radius = radius;
     out.angle = angle;
@@ -483,7 +478,7 @@ export class Sphere {
     // Shuffle points to ensure average case O(n) performance.
     // Clone to avoid modifying pts.
     const shuffledPoints = [...pts];
-    shuffledPoints.sort(() => Math.random - 0.5);
+    shuffledPoints.sort(() => Math.random() - 0.5);
     return this._welzlRecursive(shuffledPoints, []);
   }
 
@@ -563,7 +558,7 @@ export class Sphere {
    */
   static fromThreePoints(a, b, c) {
     // Check if an angle is obtuse.
-    using cb = c.subtract(a);
+    using cb = c.subtract(b);
     using ab = a.subtract(b);
     if (ab.dot(cb) <= 0 ) return this.fromTwoPoints(a, c); // Angle b is obtuse.
 
@@ -599,8 +594,8 @@ export class Sphere {
     ca.cross(cross_ba_bc, term2).multiplyScalar(ba.magnitudeSquared(), term2);
 
     const out = new this();
-    out.radiusSquared = Point3d.distanceSquaredBetween(this.center, a);
-    term1.add(term2, out.center).multiplyScalar(1/denominator, out.center).add(a, out.center);
+    term1.add(term2, out.center).multiplyScalar(1 / denominator, out.center).add(a, out.center);
+    out.radiusSquared = Point3d.distanceSquaredBetween(out.center, a);
     return out;
   }
 
@@ -650,8 +645,8 @@ export class Sphere {
 
     const invDetA = 1 / (2 * detA);
     const out = new this();
-    out.radiusSquared = Point3d.distanceSquaredBetween(this.center, a);
     out.center.set(Dx * invDetA, Dy * invDetA, Dz * invDetA);
+    out.radiusSquared = Point3d.distanceSquaredBetween(out.center, a);
     return out;
   }
 
@@ -663,7 +658,7 @@ export class Sphere {
   static triangulate(pts3d) {
     // Map the 3d surface points to 2d spherical coordinates (longitude, latitude)
     const pts2d = pts3d.map(pt => {
-      const lon = Math.atan(pt.y, pt.x); // Range: -π to π
+      const lon = Math.atan2(pt.y, pt.x); // Range: -π to π
       const lat = Math.acos(pt.z / Math.sqrt(pt.dot2()));
       return [lon, lat];
     });
@@ -683,8 +678,6 @@ export class Sphere {
       const c = pts3d[triangles[i++]];
       const tri = Triangle3d.from3Points(a, b, c);
       tris[j++] = tri;
-
-      if ( this.isHole ) tri.invertRole();
     }
 
     return tris;
@@ -732,7 +725,7 @@ export class Sphere {
     const txMat = MatrixFloat32.translation(ctr.x, ctr.y, ctr.z);
     const scaleMat = MatrixFloat32.scale(radius, radius, radius);
     const M = txMat.multiply4x4(scaleMat);
-    return pts.map(pt => pt.transform(M, pt));
+    return pts.map(pt => M.multiplyPoint3d(pt, pt));
   }
 
   static pointsLattice(count, ...args) {
@@ -836,19 +829,26 @@ export class Sphere {
    * Evenly distributes 8 points on a sphere.
    */
   static get squareAntiprism() {
-    return [
+    const h = Math.sqrt(Math.SQRT1_2); // Half-height for uniform edge length when top square has half-side 1.
+    const r = Math.SQRT2;
+    const out = [
       // Top square
-      Point3d.tmp.set(0, 0, 1),
-      Point3d.tmp.set(0, 0, -1),
-      Point3d.tmp.set(1, 0, 0),
-      Point3d.tmp.set(-1, 0, 0), // West
+      Point3d.tmp.set(1, 1, h),
+      Point3d.tmp.set(-1, 1, h),
+      Point3d.tmp.set(-1, -1, h),
+      Point3d.tmp.set(1, -1, h),
 
-      // Bottom square
-      Point3d.tmp.set(0, 1, 0), // North
-      Point3d.tmp.set(0, -1, 0), // South
-      Point3d.tmp.set(0, 1, 0),
-      Point3d.tmp.set(0, 1, 0),
+      // Bottom square (rotated 45°)
+      Point3d.tmp.set(r, 0, -h),
+      Point3d.tmp.set(0, r, -h),
+      Point3d.tmp.set(-r, 0, -h),
+      Point3d.tmp.set(0, -r, -h),
     ];
+
+    // Normalize to 1. (All points have same length here.)
+    const mult = 1 / out[0].magnitude();
+    out.forEach(pt => pt.multiplyScalar(mult, pt));
+    return out;
   }
 
   /**
