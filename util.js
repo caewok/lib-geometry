@@ -132,8 +132,6 @@ export function roundDecimals(number, places) { return Number(number.toFixed(pla
  * @returns {object} Object containing the points, with arrays of inside, on edge, outside points.
  */
 export function categorizePointsInOutConvexPolygon(poly, points, epsilon = 1e-08) {
-   const isOnSegment = isOnSegment;
-
   // Need to walk around the edges in clockwise order.
   if ( !poly.isClockwise ) poly.reverseOrientation();
   const edges = poly.iterateEdges({ close: true });
