@@ -203,44 +203,11 @@ export class Sphere {
    * Intersect this sphere with a line
    */
   lineIntersections(a, b) {
- 		/*
-		a--ix0----cl-----ix1--b
-				\   |
-				 \  |
-					\ |
-					 \|
-						c
-
-		∆abc such that x|c is less than or equal to radius length. May also have an y|c
-
-		If a|b is a line, then closest point forms right triangle with a|ix|cl
-		If a|b runs through cl, then intersection is for the circle (sphere maximum extent) at appropriate z values.
-		if cl|ix greater than radius, no intersection.
-
-		We know length of c|x, c|ix, c|y. And length of c|x == length of c|y.
-		So use Pythagorean to get length from ix to x. (ix to y is same length)
-		x|ix ^ 2 + c|ix ^2 = c|x ^ 2
-		x|ix = sqrt(c|x ^ 2 - c|ix ^ 2)
-	  */
-
-		const { center, radiusSquared } = this;
-		const closest3d = this.closestPointToSegment(a, b);
-		const distSquared = Point3d.distanceSquaredBetween(closest3d, center);
-		if ( radiusSquared.almostEqual(distSquared) ) return [closest3d];
-		if ( radiusSquared > distSquared ) return [];
-		if ( distSquared.almostEqual(0) ) return center.clone();
-
-		// Determine length from closest point to the first intersection.
-		const xDistSquared = distSquared + radiusSquared;
-
-		// Depending on where a and b are located w/r/t ix, move in given direction.
-		// Treat segment as line
-		const aPrime = a.towardsPointSquared(b, Number.MIN_SAFE_INTEGER);
-		const bPrime = b.towardsPointSquared(a, Number.MIN_SAFE_INTEGER);
-		const ix0 = closest3d.towardsPointSquared(aPrime, xDistSquared);
-		const ix1 = closest3d.towardsPointSquared(bPrime, xDistSquared);
-
-		return [ix0, ix1];
+ 		using dir = b.subtract(a);
+    return this.rayIntersectionT(a, dir).map(t => {
+      const pt = Point3d.tmp;
+      return a.add(dir.multiplyScalar(t, pt), pt);
+    });
   }
 
   /**
@@ -250,36 +217,42 @@ export class Sphere {
    * @returns {Point3d[]}
    */
   lineSegmentIntersections(a, b, { inside = false } = {}) {
-    const ts = [...this.rayIntersectionT(a, b.subtract(a)).filter(t => t.almostBetween(0, 1))];
     using dir = b.subtract(a);
-    const out = ts.map(t =>
-      const pt = new PIXI.Point.tmp;
-      return a.add(dir.multiplyScalar(t, pt), pt);
-    )
+    const out = this.rayIntersectionT(a, dir)
+      .filter(t => t.almostBetween(0, 1))
+      .map(t => {
+        const pt = Point3d.tmp;
+        return a.add(dir.multiplyScalar(t, pt), pt);
+      });
     if ( inside ) {
       if ( this.contains(a) ) out.push(a);
       if ( this.contains(b) ) out.push(b);
     }
-
     return out;
   }
 
   /**
-   * Intersect this sphere with a ray.
+   * Where does the line through a in rayDirection cross this sphere?
    * @param {Point3d} a
-   * @param {Point3d} b
-   * @returns {number[]}
+   * @param {Point3d} rayDirection
+   * @returns {number[]} Zero, one, or two t values, ascending, where point = a + t * rayDirection.
+   *   Negative values are behind a.
    */
   rayIntersectionT(a, rayDirection) {
-    using b = a.add(rayDirection);
-    const ixs = this.lineIntersections(a, b);
-    if ( !ixs.length ) return ixs;
+    const dirSquared = rayDirection.dot(rayDirection);
+    if ( dirSquared.almostEqual(0) ) return [];
 
-		// Determine if ix0 and ix1 are between a and b.
-		const delta = rayDirection;
-		const maxAxis = (delta.x > delta.y && delta.x > delta.z) ? "x"
-		  : (delta.y > delta.x && delta.y) > delta.z ? "y" : "z"
-		return ixs.map(ix => (ix[maxAxis] - a[maxAxis]) / delta[maxAxis]);
+    // Closest approach of the line to the center.
+    using m = a.subtract(this.center);
+    const tMid = -m.dot(rayDirection) / dirSquared;
+    const distSquared = m.dot(m) - (tMid * tMid * dirSquared);
+
+    const { radiusSquared } = this;
+    if ( radiusSquared.almostEqual(distSquared) ) return [tMid]; // Tangent.
+    if ( distSquared > radiusSquared ) return [];
+
+    const half = Math.sqrt((radiusSquared - distSquared) / dirSquared);
+    return [tMid - half, tMid + half];
   }
 
   // Synonym.
