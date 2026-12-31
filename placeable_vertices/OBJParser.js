@@ -286,7 +286,7 @@ class OBJMaterial {
 
   setValues(values = {}) {
     for ( const [key, value] of Object.entries(values) ) {
-      if ( this[key] ) this[key] = value;
+      if ( key in this ) this[key] = value;
     }
   }
 

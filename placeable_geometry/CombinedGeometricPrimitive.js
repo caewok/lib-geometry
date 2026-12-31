@@ -217,6 +217,7 @@ export class CombinedGeometricPrimitive extends GeometricPrimitive {
    * @returns {number|null} The distance along the ray, as a multiple of rayDirection
    */
   rayIntersection(rayOrigin, rayDirection, opts) {
+    const maxT = opts?.maxT;
     let best = null;
     for ( const child of this.children ) {
       const t = child.rayIntersection(rayOrigin, rayDirection, { ...opts, maxT: best ?? maxT });

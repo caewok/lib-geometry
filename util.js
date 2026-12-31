@@ -132,8 +132,6 @@ export function roundDecimals(number, places) { return Number(number.toFixed(pla
  * @returns {object} Object containing the points, with arrays of inside, on edge, outside points.
  */
 export function categorizePointsInOutConvexPolygon(poly, points, epsilon = 1e-08) {
-   const isOnSegment = isOnSegment;
-
   // Need to walk around the edges in clockwise order.
   if ( !poly.isClockwise ) poly.reverseOrientation();
   const edges = poly.iterateEdges({ close: true });
@@ -1310,7 +1308,7 @@ export function getUniqueIntegerPoints(points) {
   const unique = new Set([first.key]);
   const out = [first];
   for ( const pt of iter ) {
-    const key = unique.key;
+    const key = pt.key;
     if ( unique.has(key) ) continue;
     unique.add(key);
     out.push(pt);

@@ -752,11 +752,14 @@ export class SpherePrimitive extends InstancedGeometricPrimitive {
    * @param {InternalPoints} ip       Object in which to store the points
    * @returns {InternalPoints}
    */
-  _generateInternalPoints(ip) {
+  _generateInternalPoints(ip = {}) {
     const M = this.worldMatrix;
     const proto = this.prototypeFaces[0];
     ip.center = M.multiplyPoint3d(proto.center, new Point3d());
     const pts = proto.pointsLattice({ count: 12 }).map(pt => M.multiplyPoint3d(pt, pt));
+    ip.top ??= {};
+    ip.middle ??= {};
+    ip.bottom ??= {};
     ip.top.corners = [pts[8], pts[10]];
     ip.top.mids = [pts[4], pts[6]];
     ip.middle.corners = [pts[0], pts[3]];

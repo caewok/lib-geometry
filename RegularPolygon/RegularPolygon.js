@@ -405,13 +405,13 @@ export class RegularPolygon extends PIXI.Polygon {
    * @param {number} [options.scalingFactor]  A scaling factor passed to Polygon#toClipperPoints to preserve precision
    * @returns {PIXI.Polygon|null}       The intersected polygon or null if no solution was present
    */
-  _intersectPolygon(polygon, { density, clipType, weilerAtherton = true, ...options } = {}) {
+  _intersectPolygon(polygon, { density, weilerAtherton = true, ...options } = {}) {
     if ( !this.radius ) return new PIXI.Polygon([]);
-    clipType ??= WeilerAthertonClipper.CLIP_TYPES.INTERSECT;
+    options.clipType ??= WeilerAthertonClipper.CLIP_TYPES.INTERSECT;
 
     // Use Weiler-Atherton for efficient intersection or union.
     if ( weilerAtherton && polygon._isPositive ) {
-      const res = WeilerAthertonClipper.combine(polygon, this, { clipType, density, ...options });
+      const res = WeilerAthertonClipper.combine(polygon, this, { density, ...options });
       if ( !res.length ) return new PIXI.Polygon([]);
       return res[0];
     }

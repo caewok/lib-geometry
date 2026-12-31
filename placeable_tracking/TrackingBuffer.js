@@ -674,7 +674,7 @@ export class VerticesIndicesTrackingBuffer {
   }
 
   deleteFacet(id) {
-    this._removeVerticesFacet(id);
+    this._deleteVerticesFacet(id);
     this._removeIndicesFacet(id);
   }
 
@@ -695,7 +695,7 @@ export class VerticesIndicesTrackingBuffer {
   indices = {
     addFacet: this._addIndicesFacet.bind(this),
     updateFace: this._updateIndicesFacet.bind(this),
-    deleteFacet: this._deleteIndicesFacet.bind(this),
+    deleteFacet: this._removeIndicesFacet.bind(this),
   };
 
   /**

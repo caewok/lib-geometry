@@ -104,7 +104,7 @@ function pointIsOn(point, epsilon = 1e-08) {
   if ( width <= 0 || height <= 0 ) return false;
 
   // Move point to Ellipse-space
-  const pt = PIXI.Point.fromObject(point);
+  using pt = PIXI.Point.fromObject(point);
   this._fromCartesianCoords(pt, pt);
 
   // Reject if x is outside the bounds
@@ -199,8 +199,8 @@ function lineSegmentIntersects(a, b) {
  * @returns {boolean}
  */
 function overlaps(other) {
-  if ( other instanceof ("PIXI.Ellipse") ) return this._overlapsEllipse(other);
-  if ( other instanceof ("PIXI.Circle") ) return this._overlapsCircle(other);
+  if ( other instanceof PIXI.Ellipse ) return this._overlapsEllipse(other);
+  if ( other instanceof PIXI.Circle ) return this._overlapsCircle(other);
 
   // Conversion to circle space may rotate the rectangle, so use polygon.
   if ( other.is("PIXI.Rectangle") ) return this._overlapsPolygon(other.toPolygon());
@@ -274,7 +274,7 @@ function _overlapsPolygon(other) {
   const cir = this._toCircle();
 
   // Move polygon to ellipse coordinates.
-  const pts = [...other.iteratePoints()].map(pt => this._toCircleCoords(pt));
+  const pts = [...other.iteratePoints()].map(pt => this._toCircleCoords(this._fromCartesianCoords(pt)));
   const poly = new PIXI.Polygon(pts);
   return poly._overlapsCircle(cir);
 }

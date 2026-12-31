@@ -18,7 +18,7 @@ export class EmptyGeometricPrimitive extends GeometricPrimitive {
   /** @type {string[]} */
   static TYPE_HIERARCHY = [this.TYPE, ...super.TYPE_HIERARCHY ];
 
-  destroy() { }
+  // Destroy handled by parent.
 
   get dirty() { return this.constructor.DIRTY.NONE; }
 

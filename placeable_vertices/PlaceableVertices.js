@@ -7,6 +7,7 @@ import { GEOMETRY_LIB_ID, GEOMETRY_ID } from "../const.js";
 import { combineTypedArrays } from "../util.js";
 import { Triangle3d } from "../3d/Polygon3d.js";
 import { BasicVertices } from "./BasicVertices.js";
+import { VertexObject } from "./VertexObject.js";
 
 /**
  * Describe a placeable by its vertices, normals, and uvs as an ideal 0.5 x 0.5 x 0.5 cube.

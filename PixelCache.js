@@ -122,7 +122,7 @@ export class LocalCoordinateCache extends AABB2d {
     this.localSizeForResolution(size, resolution, size);
     opts.resolution = resolution;
     const out = new this(size.x, size.y, opts);
-    out.translation = rect; // Translate to TL.
+    out.setTranslation(rect); // Translate to TL.
     return out;
   }
 

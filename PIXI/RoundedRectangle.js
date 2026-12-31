@@ -112,19 +112,19 @@ function pointIsOn(p) {
         return cir.pointIsOn(p);
       }
 
-      // BL
+      // BR
       if ( p.x >= this.x + this.width - r && p.y >= this.y + this.height - r ) {
         // Must be in the BL circle quadrant. x > center.x, y > center.x
-        const cir = tmpCircle(this, SIDES.BL);
+        const cir = tmpCircle(this, SIDES.BR);
         const cirCenter = cir.center;
         if ( p.x < cirCenter.x || p.y < cirCenter.y ) return false;
         return cir.pointIsOn(p);
       }
 
-      // BR
+      // BL
       if ( p.x <= this.x + r && p.y >= this.y + this.height - r ) {
         // Must be in the BR circle quadrant. x < center.x, y > center.x
-        const cir = tmpCircle(this, SIDES.BR);
+        const cir = tmpCircle(this, SIDES.BL);
         const cirCenter = cir.center;
         if ( p.x > cirCenter.x || p.y < cirCenter.y ) return false;
         return cir.pointIsOn(p);
@@ -167,35 +167,37 @@ function pointsBetween(a, b) {
  *  The t1 value is measured relative to the intersecting edge of the rectangle.
  */
 function segmentIntersections(a, b) {
-  const r = this.radius;
+  const { x, y, width, height, radius: r } = this;
+  const right = x + width;
+  const bottom = y + height;
   const ixs = [];
 
   // TL
   const tlIxs = tmpCircle(this, SIDES.TL).segmentIntersections(a, b)
-    .filter(ix => ix.x.between(this.x, this.x + r, true) && ix.y.between(this.y, this.y + r));
+    .filter(ix => ix.x.between(x, x + r, true) && ix.y.between(y, y + r, true));
   ixs.push(...tlIxs);
 
   // TR
   const trIxs = tmpCircle(this, SIDES.TR).segmentIntersections(a, b)
-    .filter(ix => ix.x.between(this.x, this.x + r, true) && ix.y.between(this.y, this.y + r));
+    .filter(ix => ix.x.between(right - r, right, true) && ix.y.between(y, y + r, true));
   ixs.push(...trIxs);
 
   // BR
   const brIxs = tmpCircle(this, SIDES.BR).segmentIntersections(a, b)
-    .filter(ix => ix.x.between(this.x, this.x + r, true) && ix.y.between(this.y, this.y + r));
+    .filter(ix => ix.x.between(right - r, right, true) && ix.y.between(bottom - r, bottom, true));
   ixs.push(...brIxs);
 
   // BL
   const blIxs = tmpCircle(this, SIDES.BL).segmentIntersections(a, b)
-    .filter(ix => ix.x.between(this.x, this.x + r, true) && ix.y.between(this.y, this.y + r));
+    .filter(ix => ix.x.between(x, x + r, true) && ix.y.between(bottom - r, bottom, true));
   ixs.push(...blIxs);
 
   // Remainder
   const rectIxs = tmpRect(this).segmentIntersections(a, b)
-    .filter(ix => (ix.x.between(this.x + r, this.x + this.width - r) && ix.y.almostEqual(this.y)) // Top
-      || (ix.x.between(this.x + r, this.x + this.width - r) && ix.y.almostEqual(this.y + this.height)) // Bottom
-      || (ix.y.between(this.y + r, this.y + this.height - r) && ix.x.almostEqual(this.x)) // Left
-      || (ix.y.between(this.y + r, this.y + this.height - r) && ix.x.almostEqual(this.x + this.width))); // Right
+    .filter(ix => (ix.x.between(x + r, x + width - r) && ix.y.almostEqual(y)) // Top
+      || (ix.x.between(x + r, x + width - r) && ix.y.almostEqual(y + height)) // Bottom
+      || (ix.y.between(y + r, y + height - r) && ix.x.almostEqual(x)) // Left
+      || (ix.y.between(y + r, y + height - r) && ix.x.almostEqual(x + width))); // Right
   ixs.push(...rectIxs);
 
   // Sort to order a --> b.
@@ -276,15 +278,8 @@ function intersectPolygon(polygon, opts) {
  * @returns {number}
  */
 function area() {
-  let area = this.width * this.height;
-
-  // Subtract each circle's bounds but add back in the circle area.
-  for ( const side of Object.values(SIDES) ) {
-    const cirTL = tmpCircle(this, side);
-    area -= cirTL.getBounds().area;
-    area += cirTL.area;
-  }
-  return area;
+  const r = Math.min(this.radius, this.width * 0.5, this.height * 0.5);
+  return (this.width * this.height) - ((4 - Math.PI) * (r ** 2));
 }
 
 /**
@@ -371,7 +366,7 @@ function scaledArea({scalingFactor = 1} = {}) {
  * @returns {Point[]|null}
  */
 function viewablePoints(origin, { outermostOnly = true } = {}) {
-  return this.toPolygon.viewablePoints(origin, { outermostOnly });
+  return this.toPolygon().viewablePoints(origin, { outermostOnly });
 }
 
 /**

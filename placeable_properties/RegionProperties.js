@@ -6,6 +6,7 @@ canvas,
 
 import { gridUnitsToPixels, pixelsToGridUnits, clamp } from "../util.js";
 import { OTHER_MODULES } from "../const.js";
+import { Point3d } from "../3d/Point3d.js";
 
 /* Wall Placeable Properties
 
@@ -120,6 +121,8 @@ export class RegionProperties {
    */
   static shapeCenter(regionShape) {
     const origin = regionShape.origin;
+    const elev = regionShape.parent.elevation;
+    const z = (elev.top - elev.bottom) * 0.5;
     return Point3d.tmp.set(origin.x, origin.y, z);
   }
 
