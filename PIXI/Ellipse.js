@@ -17,9 +17,6 @@ function minorRadius() { return Math.min(this.width, this.height); }
 /** @type {number} */
 function ratio() { return this.majorRadius / this.minorRadius; }
 
-/** @type {PIXI.Point} */
-function center() { return new PIXI.Point(this.x, this.y); }
-
 /** @type {number} */
 function area() { return Math.PI * this.width * this.height; }
 
@@ -415,7 +412,6 @@ PATCHES.PIXI.GETTERS = {
   majorRadius,
   minorRadius,
   ratio,
-  center,
   area,
 };
 
