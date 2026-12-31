@@ -74,8 +74,8 @@ function* iterateEdges({close = true} = {}) {
   yield new Segment(b, c);
 
   const d = PIXI.Point.tmp.set(this.x, this.y + this.height);
-  yield { a: c, b: d };
-  if ( close ) new Segment(d, a);
+  yield Segment(c, d);
+  if ( close ) yield new Segment(d, a);
 }
 
 /**
@@ -295,10 +295,10 @@ function union(other) {
  *   B: portion of other rectangle
  */
 function difference(other, recurse = true) {
-  if ( this.right < other.x ) return null; // Left
-  if ( this.bottom < other.y ) return null; // Top
-  if ( this.x > other.right ) return null; // Right
-  if ( this.y > other.bottom ) return null; // Bottom
+  if ( this.right <= other.x ) return null; // Left
+  if ( this.bottom <= other.y ) return null; // Top
+  if ( this.x >= other.right ) return null; // Right
+  if ( this.y >= other.bottom ) return null; // Bottom
 
   // Completely equal
   if ( this.x === other.x
@@ -306,71 +306,21 @@ function difference(other, recurse = true) {
     && this.width === other.width
     && this.height === other.height ) return null;
 
-  // Options:
-  // 1. One rectangle contains only 1 corner of the other.
-  // 2. One rectangle contains 2 corners of the other.
-  // 3. One rectangle contains 4 corners of the other (encompasses the other).
-
-  const Acontained = this.contains(other.x, other.y);
-  const Bcontained = this.contains(other.right, other.y);
-  const Ccontained = this.contains(other.right, other.bottom);
-  const Dcontained = this.contains(other.x, other.bottom);
-  const nContained = Acontained + Bcontained + Ccontained + Dcontained;
-
-  if ( nContained === 0 && recurse ) {
-    // Other contains this rectangle
-    const out = other.difference(this, false); // Set recurse = false to avoid endless loops if there is an error.
-    [out.thisDiff, out.otherDiff] = [out.otherDiff, out.thisDiff];
-    return out;
-  }
-
   const g = PIXI.Rectangle.gridRectangles(this, other);
-  const out = { thisDiff: [], otherDiff: [], g };
-  switch ( nContained ) {
-    case 1:
-      if ( Acontained ) {
-        out.thisDiff = [g.topLeft, g.topMiddle, g.centerLeft];
-        out.otherDiff = [g.centerRight, g.bottomRight, g.bottomMiddle];
-      } else if ( Bcontained ) {
-        out.thisDiff = [g.topMiddle, g.topRight, g.centerRight];
-        out.otherDiff = [g.centerLeft, g.bottomMiddle, g.bottomLeft];
-      } else if ( Ccontained ) {
-        out.thisDiff = [g.centerRight, g.bottomRight, g.bottomMiddle];
-        out.otherDiff = [g.topLeft, g.topMiddle, g.centerLeft];
-      } else if ( Dcontained ) {
-        out.thisDiff = [g.centerLeft, g.bottomMiddle, g.bottomLeft];
-        out.otherDiff = [g.topMiddle, g.topRight, g.centerRight];
-      }
-      break;
-    case 2:
-      if ( Acontained && Bcontained ) {
-        out.thisDiff = [g.topLeft, g.topMiddle, g.topRight, g.centerRight, g.centerLeft];
-        out.otherDiff = [g.bottomMiddle];
-      } else if ( Bcontained && Ccontained ) {
-        out.thisDiff = [g.topMiddle, g.topRight, g.centerRight, g.bottomRight, g.bottomMiddle];
-        out.otherDiff = [g.centerLeft];
-      } else if ( Ccontained && Dcontained ) {
-        out.thisDiff = [g.centerRight, g.bottomRight, g.bottomMiddle, g.bottomLeft, g.centerLeft];
-        out.otherDiff = [g.topMiddle];
-      } else if ( Dcontained && Acontained ) {
-        out.thisDiff = [g.topLeft, g.topMiddle, g.bottomMiddle, g.bottomLeft, g.centerLeft];
-        out.otherDiff = [g.centerRight];
-      }
-      break;
-    case 3: break; // Shouldn't happen
-    case 4:
-      // Same as case 0 but for thisDiff.
-      out.thisDiff = [
-        g.topLeft, g.topMiddle, g.topRight,
-        g.centerLeft, g.centerRight,
-        g.bottomLeft, g.bottomMiddle, g.bottomRight
-      ];
-      break;
+  const thisDiff = [];
+  const otherDiff = [];
+
+  for ( const rect of Object.values(g) ) {
+    if ( rect.width <= 0 || rect.height <= 0 ) continue;
+    const cx = rect.x + (rect.width * 0.5);
+    const cy = rect.y + (rect.height * 0.5);
+    const inThis = this.contains(cx, cy);
+    const inOther = other.contains(cx, cy);
+    if ( inThis && !inOther ) thisDiff.push(rect);
+    else if ( inOther && !inThis ) otherDiff.push(rect);
   }
 
-  out.thisDiff = out.thisDiff.filter(r => r.width > 0 && r.height > 0);
-  out.otherDiff = out.otherDiff.filter(r => r.width > 0 && r.height > 0);
-  return out;
+  return { thisDiff, otherDiff, g };
 }
 
 /**

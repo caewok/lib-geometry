@@ -115,10 +115,10 @@ function _overlapsCircle(circle) {
 function _envelopsCircle(circle) {
   // Test distance between the two centers.
   // See https://www.geeksforgeeks.org/check-two-given-circles-touch-intersect/#
-  const dist2 = PIXI.Point.distanceSquaredBetween(this, circle);
   const r1 = this.radius;
   const r2 = circle.radius;
-  return (dist2 <= Math.pow(r1 - r2, 2));
+  return r1 > r2  // This circle must be larger
+    && PIXI.Point.distanceSquaredBetween(this, circle) <= Math.pow(r1 - r2, 2);
 }
 
 /**
@@ -226,6 +226,7 @@ function almostEqual(other, epsilon = 1e-08) {
  * @param {number} [epsilon=0]  A small tolerance for floating point precision
  */
 function quadraticIntersection(p0, p1, center, radius, epsilon=0) {
+  if ( p0.almostEqual(p1) ) return []; // Near-zero-length segment.
   const dx = p1.x - p0.x;
   const dy = p1.y - p0.y;
 
@@ -395,6 +396,7 @@ function segmentIntersectionsGeometric(a, b) {
  * @returns {PIXI.Point[]} Points in order from left to right, top to bottom.
  */
 function pointsLattice({ spacing = 1, startAtEdge = false } = {}) {
+  spacing = Math.min(this.radius - 1, spacing); // Avoid spacing that exceeds the circle radius.
   const cir = startAtEdge ? this : new PIXI.Circle(this.x, this.y, Math.max(this.radius - spacing, 1));
   const bounds = cir.getBounds();
   const pts = bounds.pointsLattice({ spacing, startAtEdge: true }); // Start at edge b/c already padded the polygon.

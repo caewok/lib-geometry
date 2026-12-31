@@ -162,7 +162,7 @@ export class Sphere {
   }
 
   overlapsCircle3d(circle3d) {
-    if ( this.containsPoint(circle3d.center) ) return true;
+    if ( this.contains(circle3d.center.almostEqual(0)) ) return true;
 
     const sphereCircle = this.#planarCircle(circle3d.plane);
     if ( !sphereCircle ) return false;
@@ -185,7 +185,7 @@ export class Sphere {
 
 		// Test endpoints as needed.
 		if ( closest2d.x.almostEqual(a.x) && closest2d.y.almostEqual(a.y) ) return a.clone();
-		if ( closest2d.x.almostEqual(b.x) && closest2d.y.almostEqual(a.y) ) return b.clone();
+		if ( closest2d.x.almostEqual(b.x) && closest2d.y.almostEqual(b.y) ) return b.clone();
 		if ( closest2d.x.almostEqual(center.x) && closest2d.y.almostEqual(center.y) ) return center.clone();
 
 		// Closest point is somewhere on the a|b line.
@@ -203,44 +203,11 @@ export class Sphere {
    * Intersect this sphere with a line
    */
   lineIntersections(a, b) {
- 		/*
-		a--ix0----cl-----ix1--b
-				\   |
-				 \  |
-					\ |
-					 \|
-						c
-
-		∆abc such that x|c is less than or equal to radius length. May also have an y|c
-
-		If a|b is a line, then closest point forms right triangle with a|ix|cl
-		If a|b runs through cl, then intersection is for the circle (sphere maximum extent) at appropriate z values.
-		if cl|ix greater than radius, no intersection.
-
-		We know length of c|x, c|ix, c|y. And length of c|x == length of c|y.
-		So use Pythagorean to get length from ix to x. (ix to y is same length)
-		x|ix ^ 2 + c|ix ^2 = c|x ^ 2
-		x|ix = sqrt(c|x ^ 2 - c|ix ^ 2)
-	  */
-
-		const { center, radiusSquared } = this;
-		const closest3d = this.closestPointToSegment(a, b);
-		const distSquared = Point3d.distanceSquaredBetween(closest3d, center);
-		if ( radiusSquared.almostEqual(distSquared) ) return [closest3d];
-		if ( radiusSquared > distSquared ) return [];
-		if ( distSquared.almostEqual(0) ) return center.clone();
-
-		// Determine length from closest point to the first intersection.
-		const xDistSquared = distSquared + radiusSquared;
-
-		// Depending on where a and b are located w/r/t ix, move in given direction.
-		// Treat segment as line
-		const aPrime = a.towardsPointSquared(b, Number.MIN_SAFE_INTEGER);
-		const bPrime = b.towardsPointSquared(a, Number.MIN_SAFE_INTEGER);
-		const ix0 = closest3d.towardsPointSquared(aPrime, xDistSquared);
-		const ix1 = closest3d.towardsPointSquared(bPrime, xDistSquared);
-
-		return [ix0, ix1];
+ 		using dir = b.subtract(a);
+    return this.rayIntersectionT(a, dir).map(t => {
+      const pt = Point3d.tmp;
+      return a.add(dir.multiplyScalar(t, pt), pt);
+    });
   }
 
   /**
@@ -250,31 +217,42 @@ export class Sphere {
    * @returns {Point3d[]}
    */
   lineSegmentIntersections(a, b, { inside = false } = {}) {
-    const out = [...this.rayIntersectionTo(a, b.subtract(a)).filter(t => t.almostBetween(0, 1))];
+    using dir = b.subtract(a);
+    const out = this.rayIntersectionT(a, dir)
+      .filter(t => t.almostBetween(0, 1))
+      .map(t => {
+        const pt = Point3d.tmp;
+        return a.add(dir.multiplyScalar(t, pt), pt);
+      });
     if ( inside ) {
       if ( this.contains(a) ) out.push(a);
       if ( this.contains(b) ) out.push(b);
     }
-
-    return ;
+    return out;
   }
 
   /**
-   * Intersect this sphere with a ray.
+   * Where does the line through a in rayDirection cross this sphere?
    * @param {Point3d} a
-   * @param {Point3d} b
-   * @returns {number[]}
+   * @param {Point3d} rayDirection
+   * @returns {number[]} Zero, one, or two t values, ascending, where point = a + t * rayDirection.
+   *   Negative values are behind a.
    */
   rayIntersectionT(a, rayDirection) {
-    using b = a.add(rayDirection);
-    const ixs = this.lineIntersections(a, b);
-    if ( !ixs.length ) return ixs;
+    const dirSquared = rayDirection.dot(rayDirection);
+    if ( dirSquared.almostEqual(0) ) return [];
 
-		// Determine if ix0 and ix1 are between a and b.
-		const delta = rayDirection;
-		const maxAxis = (delta.x > delta.y && delta.x > delta.z) ? "x"
-		  : (delta.y > delta.x && delta.y) > delta.z ? "y" : "z"
-		return ixs.map(ix => (ix[maxAxis] - a[maxAxis]) / delta[maxAxis]);
+    // Closest approach of the line to the center.
+    using m = a.subtract(this.center);
+    const tMid = -m.dot(rayDirection) / dirSquared;
+    const distSquared = m.dot(m) - (tMid * tMid * dirSquared);
+
+    const { radiusSquared } = this;
+    if ( radiusSquared.almostEqual(distSquared) ) return [tMid]; // Tangent.
+    if ( distSquared > radiusSquared ) return [];
+
+    const half = Math.sqrt((radiusSquared - distSquared) / dirSquared);
+    return [tMid - half, tMid + half];
   }
 
   // Synonym.
@@ -305,7 +283,7 @@ export class Sphere {
     for ( const pt of poly3d.iteratePoints() ) {
       const inside = this.contains(pt);
       allInside &&= inside;
-      allOutside &&= inside;
+      allOutside &&= !inside;
       if ( !(allInside || allOutside) ) break;
     }
     if ( allInside ) return poly3d;
@@ -316,7 +294,7 @@ export class Sphere {
     // Project the sphere to the plane.
     const sphereCircle = this.#planarCircle(poly3d.plane);
     if ( !sphereCircle ) return null;
-    if ( sphereCircle.radius.almostEquals(0) ) {
+    if ( sphereCircle.radius.almostEqual(0) ) {
       const circle3d = Circle3d.fromPlanarCircle(sphereCircle, poly3d.plane);
       return circle3d.center;
     }
@@ -354,26 +332,21 @@ export class Sphere {
 
     // Sphere must be within radius to touch the plane.
     const dist = plane.distanceToPoint(center3d);
-    if ( dist.almostEqual(this.radius) ) return plane.projectPointOntoPlane(center3d);
-    /* Tangent point alt calc:
-      center ± r * N.normalize()
-    */
-    if ( dist > this.radius ) return null;
+    const absDist = Math.abs(dist);
+    if ( absDist.almostEqual(this.radius) ) return plane.projectPointOnPlane(center3d);
+    if ( absDist > this.radius ) return null;
 
     // Check if plane contains the full diameter circle of the sphere.
-    if ( plane.isPointOnPlane(this.center) ) return this.toCircle2d();
+    if ( plane.isPointOnPlane(center3d) ) return this.toCircle2d();
 
-    // Determine the circle
-    // p is distance from center to plane
-    // radius = sqrt(r^2 - p^2)
-    // center is sphere's center plus the projection of ρ along the plane's normal vector
-    // center + p * N.normalize()
-    const radius2d = Math.sqrt(this.radiusSquared - (dist ** 2));
-    const center2d = Point3d.tmp;
-    center3d.add(plane.normal.multiplyScalar(dist, center2d), center2d);
+    // Determine the circle on the plane:
+    // radius = sqrt(r^2 - d^2), centerOnPlane = center3d - d * N
+    const radius2d = Math.sqrt(Math.max(0, this.radiusSquared - (dist ** 2)));
+    using centerOnPlane = Point3d.tmp;
+    center3d.subtract(plane.normal.multiplyScalar(dist, centerOnPlane), centerOnPlane);
+    using center2d = plane.to2d(centerOnPlane);
     return new PIXI.Circle(center2d.x, center2d.y, radius2d);
   }
-
 
 
   /**
@@ -490,7 +463,7 @@ export class Sphere {
       1.0 / Math.sqrt(Math.abs(lambda2)),
     );
 
-    out ??= radius.x.almostEqual(radius.y) ? new Ellipse3d() : new Circle3d();
+    out ??= radius.x.almostEqual(radius.y) ? new Circle3d() : new Ellipse3d();
     out.center = center;
     out.radius = radius;
     out.angle = angle;
@@ -505,7 +478,7 @@ export class Sphere {
     // Shuffle points to ensure average case O(n) performance.
     // Clone to avoid modifying pts.
     const shuffledPoints = [...pts];
-    shuffledPoints.sort(() => Math.random - 0.5);
+    shuffledPoints.sort(() => Math.random() - 0.5);
     return this._welzlRecursive(shuffledPoints, []);
   }
 
@@ -523,9 +496,9 @@ export class Sphere {
           out.center.copyFrom(R[0]);
           return out;
         }
-        case 2: return this.sphereFromTwoPoints(...R);
-        case 3: return this.sphereFromThreePoints(...R);
-        case 4: return this.sphereFromFourPoints(...R);
+        case 2: return this.fromTwoPoints(...R);
+        case 3: return this.fromThreePoints(...R);
+        case 4: return this.fromFourPoints(...R);
       }
     }
 
@@ -585,7 +558,7 @@ export class Sphere {
    */
   static fromThreePoints(a, b, c) {
     // Check if an angle is obtuse.
-    using cb = c.subtract(a);
+    using cb = c.subtract(b);
     using ab = a.subtract(b);
     if (ab.dot(cb) <= 0 ) return this.fromTwoPoints(a, c); // Angle b is obtuse.
 
@@ -621,8 +594,8 @@ export class Sphere {
     ca.cross(cross_ba_bc, term2).multiplyScalar(ba.magnitudeSquared(), term2);
 
     const out = new this();
-    out.radiusSquared = Point3d.distanceSquaredBetween(this.center, a);
-    term1.add(term2, out.center).multiplyScalar(1/denominator, out.center).add(a, out.center);
+    term1.add(term2, out.center).multiplyScalar(1 / denominator, out.center).add(a, out.center);
+    out.radiusSquared = Point3d.distanceSquaredBetween(out.center, a);
     return out;
   }
 
@@ -672,8 +645,8 @@ export class Sphere {
 
     const invDetA = 1 / (2 * detA);
     const out = new this();
-    out.radiusSquared = Point3d.distanceSquaredBetween(this.center, a);
     out.center.set(Dx * invDetA, Dy * invDetA, Dz * invDetA);
+    out.radiusSquared = Point3d.distanceSquaredBetween(out.center, a);
     return out;
   }
 
@@ -685,7 +658,7 @@ export class Sphere {
   static triangulate(pts3d) {
     // Map the 3d surface points to 2d spherical coordinates (longitude, latitude)
     const pts2d = pts3d.map(pt => {
-      const lon = Math.atan(pt.y, pt.x); // Range: -π to π
+      const lon = Math.atan2(pt.y, pt.x); // Range: -π to π
       const lat = Math.acos(pt.z / Math.sqrt(pt.dot2()));
       return [lon, lat];
     });
@@ -705,8 +678,6 @@ export class Sphere {
       const c = pts3d[triangles[i++]];
       const tri = Triangle3d.from3Points(a, b, c);
       tris[j++] = tri;
-
-      if ( this.isHole ) tri.invertRole();
     }
 
     return tris;
@@ -754,7 +725,7 @@ export class Sphere {
     const txMat = MatrixFloat32.translation(ctr.x, ctr.y, ctr.z);
     const scaleMat = MatrixFloat32.scale(radius, radius, radius);
     const M = txMat.multiply4x4(scaleMat);
-    return pts.map(pt => pt.transform(M, pt));
+    return pts.map(pt => M.multiplyPoint3d(pt, pt));
   }
 
   static pointsLattice(count, ...args) {
@@ -858,19 +829,26 @@ export class Sphere {
    * Evenly distributes 8 points on a sphere.
    */
   static get squareAntiprism() {
-    return [
+    const h = Math.sqrt(Math.SQRT1_2); // Half-height for uniform edge length when top square has half-side 1.
+    const r = Math.SQRT2;
+    const out = [
       // Top square
-      Point3d.tmp.set(0, 0, 1),
-      Point3d.tmp.set(0, 0, -1),
-      Point3d.tmp.set(1, 0, 0),
-      Point3d.tmp.set(-1, 0, 0), // West
+      Point3d.tmp.set(1, 1, h),
+      Point3d.tmp.set(-1, 1, h),
+      Point3d.tmp.set(-1, -1, h),
+      Point3d.tmp.set(1, -1, h),
 
-      // Bottom square
-      Point3d.tmp.set(0, 1, 0), // North
-      Point3d.tmp.set(0, -1, 0), // South
-      Point3d.tmp.set(0, 1, 0),
-      Point3d.tmp.set(0, 1, 0),
+      // Bottom square (rotated 45°)
+      Point3d.tmp.set(r, 0, -h),
+      Point3d.tmp.set(0, r, -h),
+      Point3d.tmp.set(-r, 0, -h),
+      Point3d.tmp.set(0, -r, -h),
     ];
+
+    // Normalize to 1. (All points have same length here.)
+    const mult = 1 / out[0].magnitude();
+    out.forEach(pt => pt.multiplyScalar(mult, pt));
+    return out;
   }
 
   /**
@@ -948,70 +926,53 @@ export class Sphere {
   }
 
   /**
-   * Evenly split based on octahedron and then split the triangles to form pyramid shapes.
-   * Doesn't currently work well enough
-   * E.g., bowling pins.
-   * @param {number} maxPoints
+   * Split the faces of an octahedron until there are at least minPoints points on the unit sphere.
+   * Above 6, the count jumps to 18, 66, 258, ...
+   * @param {number} [minPoints=6]
    * @returns {Point3d[]}
    */
   static triangulatedPointsLattice(minPoints = 6) {
     if ( minPoints <= 6 ) return this.pointsLattice(minPoints);
 
-    // Store the initial triangulation. 0 and 1 are poles. 2–5 are E, W, N, S along equator.
-    const center = Point3d.tmp.set(0, 0, 0);
-    const radius2 = 1; // 1^2 = 1
+    // Indices: 0 and 1 are the poles; 2 east (+x), 3 west (-x), 4 north (+y), 5 south (-y).
     const pointsMap = new Map();
-    const triSet = new Set();
     this.octahedron.forEach((pt, idx) => pointsMap.set(`${idx}`, pt));
 
-    // Triangles are "a|b|c" where each letter is a point index.
-    // Northern hemisphere.
-    this.triSet.add("0|2|5"); // 0|W|S
-    this.triSet.add("0|5|2"); // 0|S|E
-    this.triSet.add("0|5|2"); // 0|E|N
-    this.triSet.add("0|5|2"); // 0|N|W
+    // One triangle per octant, counterclockwise as seen from outside the sphere.
+    let tris = [
+      // Top hemisphere.
+      ["0", "2", "4"], // East-north.
+      ["0", "4", "3"], // North-west.
+      ["0", "3", "5"], // West-south.
+      ["0", "5", "2"], // South-east.
 
-    // Southern hemisphere.
-    this.triSet.add("1|2|5"); // 1|W|S
-    this.triSet.add("1|5|2"); // 1|S|E
-    this.triSet.add("1|5|2"); // 1|E|N
-    this.triSet.add("1|5|2"); // 1|N|W
+      // Bottom hemisphere.
+      ["1", "4", "2"], // East-north.
+      ["1", "3", "4"], // North-west.
+      ["1", "5", "3"], // West-south.
+      ["1", "2", "5"], // South-east.
+    ];
 
     const addMidpoint = (aLabel, bLabel) => {
-      const midLabel = `${aLabel}.${bLabel}`;
-      if ( pointsMap.has(midLabel) ) return midLabel;
-
-      // Get the point between a and b.
-      // Then extend a line from the center through that midpoint at radius length to locate new surface point.
-      const a = pointsMap.get(aLabel);
-      const b = pointsMap.get(bLabel);
-      using mid = b.subtract(a);
-      const newPt = center.towardsPointSquared(mid, radius2);
-      pointsMap.set(midLabel, newPt);
-      return midLabel;
-    }
-
-    // Split all the triangles until reaching at least minPoints.
-    while ( pointsMap.size < minPoints ) {
-      const tris = [...triSet.values()]; // So the map can be updated.
-      for ( const tri of tris ) {
-        const [aLabel, bLabel, cLabel] = tri.split("|");
-        const abLabel = addMidpoint(aLabel, bLabel);
-        const bcLabel = addMidpoint(bLabel, cLabel);
-        const caLabel = addMidpoint(cLabel, aLabel);
-
-        // Delete the outer triangle
-        this.triSet.delete(tri);
-
-        // Add the new midpoint triangle
-        triSet.add(`${abLabel}|${bcLabel}|${caLabel}`);
-
-        // Add 3 triangles; one from each corner of the original.
-        triSet.add(`${abLabel}|${bcLabel}|${bLabel}`);
-        triSet.add(`${bcLabel}|${caLabel}|${cLabel}`);
-        triSet.add(`${caLabel}|${abLabel}|${aLabel}`);
+      // Same label from either direction, so triangles sharing an edge share the point.
+      const midLabel = aLabel < bLabel ? `(${aLabel},${bLabel})` : `(${bLabel},${aLabel})`;
+      if ( !pointsMap.has(midLabel) ) {
+        // Push the midpoint of the edge out to the surface of the sphere.
+        using sum = pointsMap.get(aLabel).add(pointsMap.get(bLabel));
+        pointsMap.set(midLabel, sum.normalize(Point3d.tmp));
       }
+      return midLabel;
+    };
+
+    // Split each triangle into four until there are enough points.
+    while ( pointsMap.size < minPoints ) {
+      tris = tris.flatMap(([a, b, c]) => {
+        const ab = addMidpoint(a, b);
+        const bc = addMidpoint(b, c);
+        const ca = addMidpoint(c, a);
+        return [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]];
+      });
     }
-    return [...pointsMap.values()]
+    return [...pointsMap.values()];
   }
 }

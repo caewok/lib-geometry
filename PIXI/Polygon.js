@@ -70,14 +70,16 @@ function _calculateAverageVertexCentroid(out) {
 
   // If less than three points, return best approximation.
   if ( this.points.length === 0 ) return out.set(0, 0);
-  if ( this.points.length === 2 ) return this.iteratePoints().next().value.clone(out);
+
+  const iter = this.iteratePoints();
+  if ( this.points.length === 2 ) return iter.next().value.clone(out);
   if ( this.points.length === 4 ) return PIXI.Point.midPoint(
-      this.iteratePoints().next().value,
-      this.iteratePoints().next().value
-    ).clone(out);
+    iter.next().value,
+    iter.next().value
+  ).clone(out);
 
   out.set(0, 0, 0);
-  for ( const p of this.iteratePoints() ) out.add(p, out);
+  for ( const p of iter ) out.add(p, out);
   const scale = 1 / (this.points.length / 2);
   return out.multiplyScalar(scale, out);
 }
@@ -113,7 +115,7 @@ function clipperClip(poly, { cliptype = ClipperLib.ClipType.ctUnion } = {}) {
  */
 function convexHull(points) {
   const ln = points.length;
-  if ( ln <= 1 ) return points;
+  if ( ln <= 1 ) return new PIXI.Polygon(points);
 
   const newPoints = [...points];
   newPoints.sort(convexHullCmpFn);
@@ -182,22 +184,22 @@ function isClockwise() { return this.isPositive; }
  * @returns {boolean} True is segment is enclosed by the polygon
  */
 function isSegmentEnclosed(segment, { epsilon = 1e-08 } = {}) {
-  const { A, B } = segment;
-  const aInside = this.contains(A.x, A.y);
-  const bInside = this.contains(B.x, B.y);
+  const { a, b } = segment;
+  const aInside = this.contains(a.x, a.y);
+  const bInside = this.contains(b.x, b.y);
 
   // If either point outside, then not enclosed
   if ( !aInside || !bInside ) return false;
 
   // Could still (a) have an endpoint on an edge or (b) be an edge or (c) cross the polygon edge 2+ times.
   for ( const { a: edgeA, b: edgeB } of this.iterateEdges() ) {
-    if ( edgeA.x.almostEqual(A.x, epsilon) && edgeA.y.almostEqual(A.y, epsilon) ) return false;
-    if ( edgeA.x.almostEqual(B.x, epsilon) && edgeA.y.almostEqual(B.y, epsilon) ) return false;
+    if ( edgeA.x.almostEqual(a.x, epsilon) && edgeA.y.almostEqual(a.y, epsilon) ) return false;
+    if ( edgeA.x.almostEqual(b.x, epsilon) && edgeA.y.almostEqual(b.y, epsilon) ) return false;
 
-    if ( edgeB.x.almostEqual(A.x, epsilon) && edgeB.y.almostEqual(A.y, epsilon) ) return false;
-    if ( edgeB.x.almostEqual(B.x, epsilon) && edgeB.y.almostEqual(B.y, epsilon) ) return false;
+    if ( edgeB.x.almostEqual(a.x, epsilon) && edgeB.y.almostEqual(a.y, epsilon) ) return false;
+    if ( edgeB.x.almostEqual(b.x, epsilon) && edgeB.y.almostEqual(b.y, epsilon) ) return false;
 
-    if ( foundry.utils.lineSegmentIntersects(edgeA, edgeB, A, B) ) return false;
+    if ( foundry.utils.lineSegmentIntersects(edgeA, edgeB, a, b) ) return false;
   }
 
   return true;
@@ -629,7 +631,7 @@ function _overlapsPolygon(other) {
 
   for ( const otherEdge of other.iterateEdges() ) {
     const { a, b } = otherEdge;
-    if ( this.contains(a.x, b.y)
+    if ( this.contains(a.x, a.y)
       || this.contains(b.x, b.y) ) return true;
   }
 
@@ -988,6 +990,9 @@ function viewablePoints(origin, { returnKeys = false, outermostOnly = false } = 
     }
   }
 
+  if ( !(cwPt || ccwPt ) ) return [];
+  if ( !cwPt ) return [ccwPt];
+  if ( !ccwPt ) return [cwPt];
   if ( cwPt.equals(ccwPt) ) return returnKeys ? [cwIdx] : [cwPt];
 
   if ( outermostOnly ) {
@@ -1029,7 +1034,7 @@ export function elementsByIndex(arr, indices) {
  * 3. No closed point
  * @returns {PIXI.Polygon}    This polygon
  */
-function clean({epsilon = 1e-8, epsilonCollinear = 1e-12} = {}) {
+function clean({ epsilon = 1e-8, epsilonCollinear = 1e-12 } = {}) {
   if ( this.points.length < 4 ) return this; // Less than two points.
 
   const orient2d = foundry.utils.orient2dFast;
@@ -1049,7 +1054,7 @@ function clean({epsilon = 1e-8, epsilonCollinear = 1e-12} = {}) {
     seamClean = true;
 
     // Is the last point a duplicate of the first?
-    if ( result[0].almostEqual(result.at(-1)) ) {
+    if ( result[0].almostEqual(result.at(-1), epsilon) ) {
       result.pop().release();
       seamClean = false;
       continue;
@@ -1282,6 +1287,9 @@ function pointsLattice({ spacing = 1, startAtEdge = false } = {}) {
  * @returns {PIXI.Point|null}
  */
 function interiorPoint() {
+  // Handle degenerate polygons
+  if ( this.points < 6 ) return null;
+
   // Pick a scanline y that doesn't pass exactly through a vertex to avoid degenerate crossings.
   let yMin = Number.POSITIVE_INFINITY;
   let yMax = Number.NEGATIVE_INFINITY;

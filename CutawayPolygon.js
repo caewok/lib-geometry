@@ -130,7 +130,7 @@ export class CutawayPolygon extends PIXI.Polygon {
     if ( cutaways.length < 2 ) return cutaways;
     start ??= cutaways[0].start;
     end ??= cutaways[0].end;
-    return CONFIG[GEOMETRY_LIB].CONFIG.ClipperPaths.fromPolygons(cutaways)
+    return CONFIG[GEOMETRY_LIB_ID].CONFIG.ClipperPaths.fromPolygons(cutaways)
       .union()
       .clean()
       .toPolygons()

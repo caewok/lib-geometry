@@ -203,7 +203,7 @@ export class GridCoordinates3d extends ElevatedPoint {
   addOffset(offset, outPoint) {
     outPoint ??= this.constructor.tmp;
     outPoint = GridCoordinates.prototype.addOffset.call(this, offset, outPoint);
-    outPoint.k = canvas.grid.size * (offset.k || 0);
+    outPoint.k = this.k + (offset.k || 0);
     return outPoint;
   }
 

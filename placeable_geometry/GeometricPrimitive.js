@@ -200,7 +200,8 @@ export class GeometricPrimitive {
     // If anchor is at 0, 0, then the center is the origin (0, 0, 0).
     // Multiply the origin (0, 0, 0) by the translation to find the new center.
     if ( this.modelMatrix.anchor.equals({ x: 0, y: 0, z: 0 }) ) {
-      return this.modelMatrix._translation.multiplyPoint3d(this.#center);
+      using origin = Point3d.tmp.set(0, 0, 0)
+      return this.modelMatrix._translation.multiplyPoint3d(origin, this.#center);
     }
     return this.constructor.calculateCentroid(this.faces, this.#center);
   }
