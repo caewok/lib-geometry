@@ -188,6 +188,15 @@ export class TileSubGeometry extends mix(PlaceableGeometry).with(TileDocumentCal
     this.shapes.push(shape);
   }
 
+  /**
+   * Replace the shapes and position the new ones.
+   * createShapes does not set the model matrix; initialize() relies on syncTransforms for that.
+   */
+  _rebuildShapes() {
+    this.createShapes();
+    this._updateTransforms();
+  }
+
   _cacheReady;
 
   initialize() {
@@ -403,7 +412,7 @@ export class TileBoundingPolygonGeometry extends TileSubGeometry {
   }
 
   _update() {
-    if ( this.activeUpdates.has("texture") ) this.createShapes();
+    if ( this.activeUpdates.has("texture") ) this._rebuildShapes();
     super._update();
   }
 }
@@ -456,7 +465,7 @@ export class TilePolygonsGeometry extends TileFullGeometry {
   }
 
   _update() {
-    if ( this.activeUpdates.has("texture") ) this.createShapes();
+    if ( this.activeUpdates.has("texture") ) this._rebuildShapes();
     super._update();
   }
 }
@@ -506,7 +515,6 @@ export class TileTrianglesGeometry extends TileSubGeometry {
     tris.release(); // The prototype faces are transformed copies.
 
     this._setShape(shape);
-    this._updateTransforms(); // A texture-only update won't otherwise position the new shape.
   }
 
   /**
@@ -539,7 +547,7 @@ export class TileTrianglesGeometry extends TileSubGeometry {
   }
 
   _update() {
-    if ( this.activeUpdates.has("texture") ) this.createShapes();
+    if ( this.activeUpdates.has("texture") ) this._rebuildShapes();
     super._update();
   }
 }
