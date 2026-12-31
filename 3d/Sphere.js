@@ -250,13 +250,18 @@ export class Sphere {
    * @returns {Point3d[]}
    */
   lineSegmentIntersections(a, b, { inside = false } = {}) {
-    const out = [...this.rayIntersectionTo(a, b.subtract(a)).filter(t => t.almostBetween(0, 1))];
+    const ts = [...this.rayIntersectionT(a, b.subtract(a)).filter(t => t.almostBetween(0, 1))];
+    using dir = b.subtract(a);
+    const out = ts.map(t =>
+      const pt = new PIXI.Point.tmp;
+      return a.add(dir.multiplyScalar(t, pt), pt);
+    )
     if ( inside ) {
       if ( this.contains(a) ) out.push(a);
       if ( this.contains(b) ) out.push(b);
     }
 
-    return ;
+    return out;
   }
 
   /**
@@ -523,9 +528,9 @@ export class Sphere {
           out.center.copyFrom(R[0]);
           return out;
         }
-        case 2: return this.sphereFromTwoPoints(...R);
-        case 3: return this.sphereFromThreePoints(...R);
-        case 4: return this.sphereFromFourPoints(...R);
+        case 2: return this.fromTwoPoints(...R);
+        case 3: return this.fromThreePoints(...R);
+        case 4: return this.fromFourPoints(...R);
       }
     }
 
@@ -966,16 +971,16 @@ export class Sphere {
 
     // Triangles are "a|b|c" where each letter is a point index.
     // Northern hemisphere.
-    this.triSet.add("0|2|5"); // 0|W|S
-    this.triSet.add("0|5|2"); // 0|S|E
-    this.triSet.add("0|5|2"); // 0|E|N
-    this.triSet.add("0|5|2"); // 0|N|W
+    triSet.add("0|2|5"); // 0|W|S
+    triSet.add("0|5|2"); // 0|S|E
+    triSet.add("0|5|2"); // 0|E|N
+    triSet.add("0|5|2"); // 0|N|W
 
     // Southern hemisphere.
-    this.triSet.add("1|2|5"); // 1|W|S
-    this.triSet.add("1|5|2"); // 1|S|E
-    this.triSet.add("1|5|2"); // 1|E|N
-    this.triSet.add("1|5|2"); // 1|N|W
+    triSet.add("1|2|5"); // 1|W|S
+    triSet.add("1|5|2"); // 1|S|E
+    triSet.add("1|5|2"); // 1|E|N
+    triSet.add("1|5|2"); // 1|N|W
 
     const addMidpoint = (aLabel, bLabel) => {
       const midLabel = `${aLabel}.${bLabel}`;
@@ -1001,7 +1006,7 @@ export class Sphere {
         const caLabel = addMidpoint(cLabel, aLabel);
 
         // Delete the outer triangle
-        this.triSet.delete(tri);
+        triSet.delete(tri);
 
         // Add the new midpoint triangle
         triSet.add(`${abLabel}|${bcLabel}|${caLabel}`);
