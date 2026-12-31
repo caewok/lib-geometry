@@ -926,70 +926,53 @@ export class Sphere {
   }
 
   /**
-   * Evenly split based on octahedron and then split the triangles to form pyramid shapes.
-   * Doesn't currently work well enough
-   * E.g., bowling pins.
-   * @param {number} maxPoints
+   * Split the faces of an octahedron until there are at least minPoints points on the unit sphere.
+   * Above 6, the count jumps to 18, 66, 258, ...
+   * @param {number} [minPoints=6]
    * @returns {Point3d[]}
    */
   static triangulatedPointsLattice(minPoints = 6) {
     if ( minPoints <= 6 ) return this.pointsLattice(minPoints);
 
-    // Store the initial triangulation. 0 and 1 are poles. 2–5 are E, W, N, S along equator.
-    const center = Point3d.tmp.set(0, 0, 0);
-    const radius2 = 1; // 1^2 = 1
+    // Indices: 0 and 1 are the poles; 2 east (+x), 3 west (-x), 4 north (+y), 5 south (-y).
     const pointsMap = new Map();
-    const triSet = new Set();
     this.octahedron.forEach((pt, idx) => pointsMap.set(`${idx}`, pt));
 
-    // Triangles are "a|b|c" where each letter is a point index.
-    // Northern hemisphere.
-    triSet.add("0|2|5"); // 0|W|S
-    triSet.add("0|5|2"); // 0|S|E
-    triSet.add("0|5|2"); // 0|E|N
-    triSet.add("0|5|2"); // 0|N|W
+    // One triangle per octant, counterclockwise as seen from outside the sphere.
+    let tris = [
+      // Top hemisphere.
+      ["0", "2", "4"], // East-north.
+      ["0", "4", "3"], // North-west.
+      ["0", "3", "5"], // West-south.
+      ["0", "5", "2"], // South-east.
 
-    // Southern hemisphere.
-    triSet.add("1|2|5"); // 1|W|S
-    triSet.add("1|5|2"); // 1|S|E
-    triSet.add("1|5|2"); // 1|E|N
-    triSet.add("1|5|2"); // 1|N|W
+      // Bottom hemisphere.
+      ["1", "4", "2"], // East-north.
+      ["1", "3", "4"], // North-west.
+      ["1", "5", "3"], // West-south.
+      ["1", "2", "5"], // South-east.
+    ];
 
     const addMidpoint = (aLabel, bLabel) => {
-      const midLabel = `${aLabel}.${bLabel}`;
-      if ( pointsMap.has(midLabel) ) return midLabel;
-
-      // Get the point between a and b.
-      // Then extend a line from the center through that midpoint at radius length to locate new surface point.
-      const a = pointsMap.get(aLabel);
-      const b = pointsMap.get(bLabel);
-      using mid = b.subtract(a);
-      const newPt = center.towardsPointSquared(mid, radius2);
-      pointsMap.set(midLabel, newPt);
-      return midLabel;
-    }
-
-    // Split all the triangles until reaching at least minPoints.
-    while ( pointsMap.size < minPoints ) {
-      const tris = [...triSet.values()]; // So the map can be updated.
-      for ( const tri of tris ) {
-        const [aLabel, bLabel, cLabel] = tri.split("|");
-        const abLabel = addMidpoint(aLabel, bLabel);
-        const bcLabel = addMidpoint(bLabel, cLabel);
-        const caLabel = addMidpoint(cLabel, aLabel);
-
-        // Delete the outer triangle
-        triSet.delete(tri);
-
-        // Add the new midpoint triangle
-        triSet.add(`${abLabel}|${bcLabel}|${caLabel}`);
-
-        // Add 3 triangles; one from each corner of the original.
-        triSet.add(`${abLabel}|${bcLabel}|${bLabel}`);
-        triSet.add(`${bcLabel}|${caLabel}|${cLabel}`);
-        triSet.add(`${caLabel}|${abLabel}|${aLabel}`);
+      // Same label from either direction, so triangles sharing an edge share the point.
+      const midLabel = aLabel < bLabel ? `(${aLabel},${bLabel})` : `(${bLabel},${aLabel})`;
+      if ( !pointsMap.has(midLabel) ) {
+        // Push the midpoint of the edge out to the surface of the sphere.
+        using sum = pointsMap.get(aLabel).add(pointsMap.get(bLabel));
+        pointsMap.set(midLabel, sum.normalize(Point3d.tmp));
       }
+      return midLabel;
+    };
+
+    // Split each triangle into four until there are enough points.
+    while ( pointsMap.size < minPoints ) {
+      tris = tris.flatMap(([a, b, c]) => {
+        const ab = addMidpoint(a, b);
+        const bc = addMidpoint(b, c);
+        const ca = addMidpoint(c, a);
+        return [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]];
+      });
     }
-    return [...pointsMap.values()]
+    return [...pointsMap.values()];
   }
 }
