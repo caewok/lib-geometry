@@ -387,7 +387,7 @@ export class Plane {
       const absDenom2 = Math.abs(denom2);
       const absDenom3 = Math.abs(denom3);
 
-      if ( absDenom1 > absDenom2 && absDenom1 && absDenom3) {
+      if ( absDenom1 > absDenom3) {
         this._denom2d = denom1;
         this._numeratorFn2d = numerator2dv1;
       } else if ( absDenom2 > absDenom1 && absDenom2 > absDenom3 ) {
