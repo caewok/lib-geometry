@@ -134,11 +134,13 @@ const LevelCalculationsMixin = superclass => class extends superclass {
    * @returns {Point3d}
    */
   static tileCenter(levelD) {
+    const elevZ = gridUnitsToPixels(this.LEVEL_TYPE === "background"
+      ? levelD.bottomZ : levelD.elevation.top);
     const cache = this.cacheManager.pixelCacheForDocument(levelD);
-    if ( !cache ) return canvas.scene.dimensions.sceneRect.center;
-
-    const elevZ = gridUnitsToPixels(this.constructor.LEVEL_TYPE === "background"
-      ? levelD.elevation.base : levelD.elevation.top);
+    if ( !cache ) {
+      const ctr = canvas.scene.dimensions.sceneRect.center;
+      return Point3d.tmp.set(ctr.x, ctr.y, elevZ);
+    }
     const { width, height } = cache;
     using TL = cache._toCanvasCoordinates(0, 0);
     using BR = cache._toCanvasCoordinates(width, height);
