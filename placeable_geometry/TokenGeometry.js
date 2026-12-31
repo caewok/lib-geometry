@@ -250,7 +250,7 @@ const TokenDocumentCalculationsMixin = superclass => class extends superclass {
     const elevs = super.elevationZ;
     const inset = this.constructor.SPACER * 0.5;
     elevs.topZ -= inset;
-    elevs.bottomZ -= inset;
+    elevs.bottomZ += inset;
     return elevs;
   }
 
