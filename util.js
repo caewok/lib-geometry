@@ -1308,7 +1308,7 @@ export function getUniqueIntegerPoints(points) {
   const unique = new Set([first.key]);
   const out = [first];
   for ( const pt of iter ) {
-    const key = unique.key;
+    const key = pt.key;
     if ( unique.has(key) ) continue;
     unique.add(key);
     out.push(pt);
