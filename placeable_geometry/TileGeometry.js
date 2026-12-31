@@ -200,8 +200,32 @@ export class TileSubGeometry extends mix(PlaceableGeometry).with(TileDocumentCal
   _cacheReady;
 
   initialize() {
-    this._cacheReady = this.constructor.cacheManager.cacheDocument(this.placeableDocument); // Async.
     super.initialize();
+    this._syncWhenCached(); // Async.
+  }
+
+  /**
+   * Load the pixel cache, then update the geometry to match it.
+   */
+  async _syncWhenCached() {
+    const ready = this.constructor.cacheManager.cacheDocument(this.placeableDocument);
+    this._cacheReady = ready;
+    try {
+      await ready;
+    } catch ( err ) {
+      console.error(`${this.constructor.name}|Texture failed to load for ${this.placeableDocument.uuid}`, err);
+      return;
+    }
+    if ( ready !== this._cacheReady || !this.shapes.length ) return; // Superseded or destroyed.
+    this._onCacheReady();
+  }
+
+  /**
+   * Reposition the shapes and recalculate the AABB using the loaded cache.
+   */
+  _onCacheReady() {
+    this.syncTransforms(); // Also increments updateCount.
+    this.calculateAABB();
   }
 
   createShapes() {
@@ -320,16 +344,6 @@ export class TileBoundingRectGeometry extends TileSubGeometry {
     this._setShape(new QuadPrimitive(this.placeableId));
   }
 
-  initialize() {
-    super.initialize();
-    this._syncWhenCached();
-  }
-
-  async _syncWhenCached() {
-    await this._cacheReady;
-    if ( this.shape?.modelMatrix ) this.syncTransforms(); // Skip if destroyed while loading.
-  }
-
   _updateTransforms() {
     const cache = this.pixelCache;
     const threshold = this.alphaThreshold;
@@ -360,10 +374,7 @@ export class TileBoundingRectGeometry extends TileSubGeometry {
   _update(opts) {
     const flags = this.activeUpdates;
     if ( ["position", "rotation", "scale", "texture"].some(f => flags.has(f)) ) this._updateTransforms();
-    if ( flags.has("texture") ) {
-      this._cacheReady = this.constructor.cacheManager.cacheDocument(this.placeableDocument);
-      this._syncWhenCached();
-    }
+    if ( flags.has("texture") ) this._syncWhenCached();
     PlaceableGeometry.prototype._update.call(this, opts); // Skip super._update.
   }
 }
@@ -411,9 +422,16 @@ export class TileBoundingPolygonGeometry extends TileSubGeometry {
     this._setShape(shape);
   }
 
+  _onCacheReady() {
+    this.createShapes();
+    super._onCacheReady(); // Positions the new shape and updates the AABB.
+  }
+
   _update() {
-    if ( this.activeUpdates.has("texture") ) this._rebuildShapes();
+    const textureChanged = this.activeUpdates.has("texture");
+    if ( textureChanged ) this._rebuildShapes();
     super._update();
+    if ( textureChanged ) this._syncWhenCached();
   }
 }
 
@@ -464,9 +482,16 @@ export class TilePolygonsGeometry extends TileFullGeometry {
     this._setShape(shape);
   }
 
+  _onCacheReady() {
+    this.createShapes();
+    super._onCacheReady(); // Positions the new shape and updates the AABB.
+  }
+
   _update() {
-    if ( this.activeUpdates.has("texture") ) this._rebuildShapes();
+    const textureChanged = this.activeUpdates.has("texture");
+    if ( textureChanged ) this._rebuildShapes();
     super._update();
+    if ( textureChanged ) this._syncWhenCached();
   }
 }
 
@@ -546,9 +571,16 @@ export class TileTrianglesGeometry extends TileSubGeometry {
     return out;
   }
 
+  _onCacheReady() {
+    this.createShapes();
+    super._onCacheReady(); // Positions the new shape and updates the AABB.
+  }
+
   _update() {
-    if ( this.activeUpdates.has("texture") ) this._rebuildShapes();
+    const textureChanged = this.activeUpdates.has("texture");
+    if ( textureChanged ) this._rebuildShapes();
     super._update();
+    if ( textureChanged ) this._syncWhenCached();
   }
 }
 
