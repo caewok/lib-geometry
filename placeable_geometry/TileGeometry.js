@@ -603,7 +603,10 @@ export class TileGeometry extends mix(Object).with(GeometrySubclassMixin, TileDo
 
   get ignore() { return this.full; }
 
-  get calculated() { return this[this.#calculatedSubtype]; }
+  get calculated() {
+    return this[this.#calculatedSubtype
+        || this.constructor.estimateTileShape(this.placeableDocument)];
+  }
 
   /** @type {TileSubGeometry} */
   get boundarySubtype() { return this.full; }
