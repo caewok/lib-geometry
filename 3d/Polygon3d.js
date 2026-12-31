@@ -319,8 +319,8 @@ export class Polygon3d {
 
     // If less than three points, return but do not mark as clean.
     if ( this.points.length === 0 ) return out.set(0, 0, 0);
-    if ( this.points.length === 1 ) return this.points[0].clone(out);
-    if ( this.points.length === 2 ) return Point3d.midPoint(this.points[0], this.points[1]).clone(out);
+    if ( this.points.length === 1 ) return out.copyFrom(this.points[0]);
+    if ( this.points.length === 2 ) return out.copyFrom(Point3d.midPoint(this.points[0], this.points[1]));
 
 
     // Translate the polygon to the origin using the first point as a reference.
