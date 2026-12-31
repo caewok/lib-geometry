@@ -288,15 +288,15 @@ export class Plane {
     const pts = Point3d.fromWall(wall, { finite: true }); // Need finite so Normal can be calculated
 
     // To keep the points simple, use different Z values
-    const a = pts.a.top;
-    const b = pts.a.bottom;
-    const c = pts.b.bottom;
+    const a = pts.A.top;
+    const b = pts.A.bottom;
+    const c = pts.B.bottom;
 
     b.z = (a.z + b.z) * 0.5;
     a.z = b.z + 1;
     c.z = b.z;
 
-    return Plane.fromPoints(pts.a.top, pts.a.bottom, pts.b.bottom);
+    return Plane.fromPoints(pts.A.top, pts.A.bottom, pts.B.bottom);
   }
 
   /**
