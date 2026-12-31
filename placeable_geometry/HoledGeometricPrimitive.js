@@ -151,8 +151,6 @@ export class HoledPrimitive extends CombinedGeometricPrimitive {
     // Ensure the top and bottom values are consistent.
     bottomZ ??= this.bottomZ;
     topZ ??= this.topZ;
-    this.bottomZ = bottomZ;
-    this.topZ = topZ;
 
     // Set every child's position and scale along the z axis.
     const z = (topZ + bottomZ) / 2;
